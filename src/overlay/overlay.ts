@@ -1,6 +1,8 @@
 import { CatStickerEngine } from '../cat/CatStickerEngine';
 import { CatSettings, DEFAULT_SETTINGS, PointerEventPayload } from '../types';
 
+export type DemoActionType = 'walk' | 'click' | 'scroll' | 'dizzy' | 'sleep' | 'meow' | 'skid';
+
 declare global {
   interface Window {
     catCursorAPI?: {
@@ -9,8 +11,8 @@ declare global {
       onSettingsChanged: (cb: (settings: CatSettings) => void) => () => void;
       onPointerEvent: (cb: (ev: PointerEventPayload) => void) => () => void;
       openSettings: () => void;
-      triggerDemoAction: (action: 'meow' | 'dizzy' | 'skid') => void;
-      onDemoAction: (cb: (action: 'meow' | 'dizzy' | 'skid') => void) => () => void;
+      triggerDemoAction: (action: DemoActionType) => void;
+      onDemoAction: (cb: (action: DemoActionType) => void) => () => void;
       quitApp: () => void;
     };
   }
@@ -33,7 +35,6 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('resize', handleResize);
 
   if (api) {
-    // Running inside Windows Electron overlay — receive global OS cursor & click events
     api.onSettingsChanged((next) => {
       engine.applySettings(next);
     });
@@ -53,12 +54,15 @@ async function bootstrap(): Promise<void> {
     });
 
     api.onDemoAction((action) => {
-      if (action === 'meow') engine.triggerMeowDemo();
-      if (action === 'dizzy') engine.triggerDizzy();
-      if (action === 'skid') engine.triggerSkid();
+      if (action === 'walk') engine.triggerWalkDemo();
+      else if (action === 'click') engine.triggerClickDemo();
+      else if (action === 'scroll') engine.triggerScrollDemo();
+      else if (action === 'dizzy') engine.triggerDizzy();
+      else if (action === 'sleep') engine.triggerSleepDemo();
+      else if (action === 'meow') engine.triggerMeowDemo();
+      else if (action === 'skid') engine.triggerSkid();
     });
   } else {
-    // Standalone browser dev/preview fallback
     window.addEventListener('pointermove', (e) => {
       engine.onPointerMove(e.clientX, e.clientY);
     });

@@ -1,8 +1,20 @@
 import { CAT_BREEDS, getBreedById } from '../cat/breeds';
 import { CatStickerEngine } from '../cat/CatStickerEngine';
+import { getAtlasUrlForSettings, preloadAllAtlases, SPRITE_ATLAS_URLS } from '../cat/spriteAtlases';
+import { DemoActionType } from '../overlay/overlay';
 import { CatBreedId, CatSettings, DEFAULT_SETTINGS, FpsLimit, PointerStyle } from '../types';
 
+function poseBackgroundPosition(poseIdx: number): string {
+  const col = poseIdx % 4;
+  const row = Math.floor(poseIdx / 4);
+  const xPct = (col / 3) * 100;
+  const yPct = row * 100;
+  return `${xPct}% ${yPct}%`;
+}
+
 async function bootstrapSettings(): Promise<void> {
+  preloadAllAtlases().catch(() => {});
+
   const api = window.catCursorAPI;
   let state: CatSettings = api ? await api.getSettings() : { ...DEFAULT_SETTINGS };
 
@@ -25,24 +37,91 @@ async function bootstrapSettings(): Promise<void> {
     previewEngine.onMouseDown(e.button);
   });
 
-  // DOM Elements
+  // DOM References
   const breedGrid = document.getElementById('breed-grid')!;
   const customColorsBox = document.getElementById('custom-colors')!;
-  const breedPill = document.getElementById('preview-breed-pill')!;
   const btnToggleVisible = document.getElementById('btn-toggle-visible')!;
-  const btnMeow = document.getElementById('btn-meow')!;
-  const btnScroll = document.getElementById('btn-scroll')!;
-  const btnDizzy = document.getElementById('btn-dizzy')!;
-  const btnNap = document.getElementById('btn-nap')!;
-  const btnCollar = document.getElementById('btn-collar')!;
+  const lblActiveTitle = document.getElementById('lbl-active-title')!;
+  const lblActiveSub = document.getElementById('lbl-active-sub')!;
+  const companionSprite = document.getElementById('companion-sprite')!;
+  const companionName = document.getElementById('companion-name')!;
+  const topAvatarSprite = document.getElementById('top-avatar-sprite')!;
+  const btnQuit = document.getElementById('btn-quit')!;
 
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-pill'));
+  const tabPanes: Record<string, HTMLElement> = {
+    pets: document.getElementById('tab-pets')!,
+    cursor: document.getElementById('tab-cursor')!,
+    general: document.getElementById('tab-general')!
+  };
+
+  const switchTab = (tabName: 'pets' | 'cursor' | 'general') => {
+    for (const btn of tabButtons) {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    }
+    for (const [k, pane] of Object.entries(tabPanes)) {
+      pane.classList.toggle('active', k === tabName);
+    }
+  };
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab as 'pets' | 'cursor' | 'general'));
+  }
+
+  document.getElementById('top-btn-pets')!.addEventListener('click', () => switchTab('pets'));
+  document.getElementById('top-avatar-btn')!.addEventListener('click', () => switchTab('pets'));
+  document.getElementById('top-btn-gear')!.addEventListener('click', () => switchTab('cursor'));
+
+  // 6 Interactive Pose State Cards below the golden rug
+  const stateCards = Array.from(document.querySelectorAll<HTMLButtonElement>('.state-card'));
+  const stateSprites = Array.from(document.querySelectorAll<HTMLElement>('.state-sprite'));
+
+  const runDemo = (demo: DemoActionType) => {
+    if (demo === 'walk') previewEngine.triggerWalkDemo();
+    else if (demo === 'click') previewEngine.triggerClickDemo();
+    else if (demo === 'scroll') previewEngine.triggerScrollDemo();
+    else if (demo === 'dizzy') previewEngine.triggerDizzy();
+    else if (demo === 'sleep') previewEngine.triggerSleepDemo();
+    else if (demo === 'meow') previewEngine.triggerMeowDemo();
+    api?.triggerDemoAction(demo);
+  };
+
+  for (const card of stateCards) {
+    card.addEventListener('click', () => {
+      const demo = card.dataset.demo as DemoActionType;
+      stateCards.forEach((c) => c.classList.toggle('active', c === card));
+      runDemo(demo);
+    });
+  }
+
+  // "All states" button cycles through a quick showcase
+  let showcaseTimer = 0;
+  document.getElementById('top-btn-states')!.addEventListener('click', () => {
+    if (showcaseTimer) clearInterval(showcaseTimer);
+    const seq: DemoActionType[] = ['walk', 'click', 'scroll', 'dizzy', 'sleep', 'meow'];
+    let idx = 0;
+    const step = () => {
+      if (idx >= seq.length) {
+        clearInterval(showcaseTimer);
+        showcaseTimer = 0;
+        stateCards.forEach((c) => c.classList.remove('active'));
+        return;
+      }
+      const d = seq[idx++];
+      stateCards.forEach((c) => c.classList.toggle('active', c.dataset.demo === d));
+      runDemo(d);
+    };
+    step();
+    showcaseTimer = window.setInterval(step, 1200);
+  });
+
+  // Form inputs
   const colorBody = document.getElementById('color-body') as HTMLInputElement;
   const colorAccent = document.getElementById('color-accent') as HTMLInputElement;
   const colorEye = document.getElementById('color-eye') as HTMLInputElement;
 
   const modeFollow = document.getElementById('mode-follow')!;
   const modeCursor = document.getElementById('mode-cursor')!;
-  const ptrButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.ptr-btn'));
+  const ptrButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.ptr-card'));
 
   const rangeSize = document.getElementById('range-size') as HTMLInputElement;
   const valSize = document.getElementById('val-size')!;
@@ -50,6 +129,7 @@ async function bootstrapSettings(): Promise<void> {
   const valSpeed = document.getElementById('val-speed')!;
   const rangeDist = document.getElementById('range-dist') as HTMLInputElement;
   const valDist = document.getElementById('val-dist')!;
+  const chkCollar = document.getElementById('chk-collar') as HTMLInputElement;
 
   const chkSound = document.getElementById('chk-sound') as HTMLInputElement;
   const rangeVol = document.getElementById('range-vol') as HTMLInputElement;
@@ -58,30 +138,7 @@ async function bootstrapSettings(): Promise<void> {
   const chkStartup = document.getElementById('chk-startup') as HTMLInputElement;
   const fpsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.fps-btn'));
 
-  // Build breed cards: "My cats" (from real photos) first, then 8 presets + Custom
-  type Card = { id: CatBreedId; nameTh: string; nameEn: string; bg: string; dot: string; photo?: string; group: 'mine' | 'preset' };
-  const toCard = (b: (typeof CAT_BREEDS)[number]): Card => ({
-    id: b.id,
-    nameTh: b.nameTh,
-    nameEn: b.name,
-    bg: b.palette.body,
-    dot: b.palette.eyeLeft,
-    photo: b.photo,
-    group: b.group === 'mine' ? 'mine' : 'preset'
-  });
-  const mineCards = CAT_BREEDS.filter((b) => b.group === 'mine').map(toCard);
-  const presetCards: Card[] = [
-    ...CAT_BREEDS.filter((b) => b.group !== 'mine').map(toCard),
-    {
-      id: 'custom',
-      nameTh: 'ปรับสีเอง',
-      nameEn: 'Custom',
-      bg: 'conic-gradient(#f59e0b, #ec4899, #6366f1, #10b981, #f59e0b)',
-      dot: '#ffffff',
-      group: 'preset'
-    }
-  ];
-
+  // Build Pet Cards with real Soft-Matte Vinyl thumbnails + real photo badges for My Cats
   const breedButtons = new Map<CatBreedId, HTMLButtonElement>();
   const addGroupLabel = (text: string) => {
     const label = document.createElement('div');
@@ -89,44 +146,64 @@ async function bootstrapSettings(): Promise<void> {
     label.textContent = text;
     breedGrid.appendChild(label);
   };
-  const appendCard = (container: HTMLElement, item: Card) => {
+
+  const appendPetCard = (
+    container: HTMLElement,
+    id: CatBreedId,
+    nameTh: string,
+    photo?: string
+  ) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = item.photo ? 'breed-btn mine' : 'breed-btn';
-    const swatch = item.photo
-      ? `<span class="swatch photo" style="background-image:url('${item.photo}')">
-           <span class="swatch-dot" style="background:${item.bg}"></span>
-         </span>`
-      : `<span class="swatch" style="background:${item.bg}">
-           <span class="swatch-dot" style="background:${item.dot}"></span>
-         </span>`;
-    btn.innerHTML = `
-      ${swatch}
-      <span class="breed-meta">
-        <span class="breed-name">${item.nameTh}</span>
-        <span class="breed-sub">${item.nameEn}</span>
-      </span>
-    `;
+    btn.className = 'pet-card';
+
+    if (id === 'custom') {
+      btn.innerHTML = `
+        <span class="custom-wheel"></span>
+        <span class="pet-name">${nameTh}</span>
+      `;
+    } else {
+      const atlasUrl = SPRITE_ATLAS_URLS[id];
+      const badge = photo
+        ? `<span class="pet-photo-badge" style="background-image:url('${photo}')" title="รูปถ่ายต้นฉบับ"></span>`
+        : '';
+      btn.innerHTML = `
+        ${badge}
+        <span class="pet-sprite" style="background-image:url('${atlasUrl}');background-position:0% 0%;"></span>
+        <span class="pet-name">${nameTh}</span>
+      `;
+    }
+
     btn.addEventListener('click', () => {
-      const autoCollar = item.id === 'mine-calico' || item.id === 'mine-black' || item.id === 'mine-tortie';
-      patch({ breed: item.id, ...(autoCollar ? { showCollar: true } : {}) });
+      const autoCollar = id === 'mine-black';
+      patch({ breed: id, ...(autoCollar ? { showCollar: true } : id === 'black' ? { showCollar: false } : {}) });
       previewEngine.triggerMeowDemo();
     });
+
     container.appendChild(btn);
-    breedButtons.set(item.id, btn);
+    breedButtons.set(id, btn);
   };
 
-  if (mineCards.length) {
-    addGroupLabel('🏠 แมวของฉัน (สร้างจากรูปจริง)');
+  const mineBreeds = CAT_BREEDS.filter((b) => b.group === 'mine');
+  const presetBreeds = CAT_BREEDS.filter((b) => b.group !== 'mine');
+
+  if (mineBreeds.length) {
+    addGroupLabel('🏠 แมวของฉัน (จากรูปจริง)');
     const mineGrid = document.createElement('div');
     mineGrid.className = 'breed-subgrid cols-2';
-    mineCards.forEach((c) => appendCard(mineGrid, c));
+    for (const b of mineBreeds) {
+      appendPetCard(mineGrid, b.id, b.nameTh, b.photo);
+    }
     breedGrid.appendChild(mineGrid);
-    addGroupLabel('✨ สายพันธุ์สำเร็จรูป');
+    addGroupLabel('✨ สายพันธุ์ทั้งหมด');
   }
+
   const presetGrid = document.createElement('div');
   presetGrid.className = 'breed-subgrid cols-3';
-  presetCards.forEach((c) => appendCard(presetGrid, c));
+  for (const b of presetBreeds) {
+    appendPetCard(presetGrid, b.id, b.nameTh);
+  }
+  appendPetCard(presetGrid, 'custom', 'ปรับสีเอง');
   breedGrid.appendChild(presetGrid);
 
   async function patch(partial: Partial<CatSettings>): Promise<void> {
@@ -143,11 +220,22 @@ async function bootstrapSettings(): Promise<void> {
     customColorsBox.classList.toggle('hidden', state.breed !== 'custom');
 
     const b = getBreedById(state.breed);
-    breedPill.textContent = b ? `${b.nameTh} · ${b.name}` : 'ปรับสีเอง · Custom';
+    companionName.textContent = b ? `${b.nameTh} · ${b.name}` : 'ปรับสีเอง · Custom';
 
-    btnToggleVisible.textContent = state.visible ? 'แสดงน้องแมวอยู่' : 'ซ่อนน้องแมวอยู่';
-    btnToggleVisible.classList.toggle('primary', state.visible);
-    btnCollar.textContent = state.showCollar ? '🔔 ปลอกคอ: เปิด' : '🔔 ปลอกคอ: ปิด';
+    const activeAtlasUrl = getAtlasUrlForSettings(state);
+    companionSprite.style.backgroundImage = `url('${activeAtlasUrl}')`;
+    topAvatarSprite.style.backgroundImage = `url('${activeAtlasUrl}')`;
+
+    for (const el of stateSprites) {
+      const poseIdx = Number(el.dataset.pose ?? '0');
+      el.style.backgroundImage = `url('${activeAtlasUrl}')`;
+      el.style.backgroundPosition = poseBackgroundPosition(poseIdx);
+    }
+
+    btnToggleVisible.classList.toggle('on', state.visible);
+    btnToggleVisible.setAttribute('aria-checked', String(state.visible));
+    lblActiveTitle.textContent = state.visible ? 'เปิดใช้งานน้องแมว' : 'ซ่อนน้องแมวชั่วคราว';
+    lblActiveSub.textContent = state.visible ? 'กำลังวิ่งตามเมาส์บนหน้าจอ' : 'กดสวิตช์หรือ Ctrl+Shift+C เพื่อแสดง';
 
     colorBody.value = state.customBody;
     colorAccent.value = state.customAccent;
@@ -169,6 +257,8 @@ async function bootstrapSettings(): Promise<void> {
     rangeDist.value = String(Math.round(state.followDistance));
     valDist.textContent = `${Math.round(state.followDistance)} px`;
 
+    chkCollar.checked = state.showCollar;
+
     chkSound.checked = state.soundEnabled;
     rangeVol.value = String(Math.round(state.soundVolume * 100));
     valVol.textContent = `${Math.round(state.soundVolume * 100)}%`;
@@ -181,23 +271,9 @@ async function bootstrapSettings(): Promise<void> {
     }
   }
 
-  // Event listeners
+  // Event Listeners
   btnToggleVisible.addEventListener('click', () => patch({ visible: !state.visible }));
-  btnMeow.addEventListener('click', () => {
-    previewEngine.triggerMeowDemo();
-    api?.triggerDemoAction('meow');
-  });
-  btnScroll.addEventListener('click', () => {
-    previewEngine.triggerScrollDemo();
-  });
-  btnDizzy.addEventListener('click', () => {
-    previewEngine.triggerDizzy();
-    api?.triggerDemoAction('dizzy');
-  });
-  btnNap.addEventListener('click', () => {
-    previewEngine.triggerSleepDemo();
-  });
-  btnCollar.addEventListener('click', () => patch({ showCollar: !state.showCollar }));
+  btnQuit.addEventListener('click', () => api?.quitApp());
 
   colorBody.addEventListener('input', () => patch({ customBody: colorBody.value, breed: 'custom' }));
   colorAccent.addEventListener('input', () => patch({ customAccent: colorAccent.value, breed: 'custom' }));
@@ -212,6 +288,7 @@ async function bootstrapSettings(): Promise<void> {
   rangeSize.addEventListener('input', () => patch({ size: Number(rangeSize.value) / 100 }));
   rangeSpeed.addEventListener('input', () => patch({ speed: Number(rangeSpeed.value) / 100 }));
   rangeDist.addEventListener('input', () => patch({ followDistance: Number(rangeDist.value) }));
+  chkCollar.addEventListener('change', () => patch({ showCollar: chkCollar.checked }));
 
   chkSound.addEventListener('change', () => patch({ soundEnabled: chkSound.checked }));
   rangeVol.addEventListener('input', () => patch({ soundVolume: Number(rangeVol.value) / 100 }));

@@ -196,13 +196,13 @@ function openSettingsWindow() {
   }
 
   settingsWin = new BrowserWindow({
-    width: 900,
-    height: 680,
-    minWidth: 740,
-    minHeight: 560,
-    title: 'Cat Cursor 3D — ตั้งค่าน้องแมว',
+    width: 1020,
+    height: 700,
+    minWidth: 840,
+    minHeight: 600,
+    title: 'Cat cursor — ตั้งค่าน้องแมว',
     icon: trayIconImage,
-    backgroundColor: '#0f1117',
+    backgroundColor: '#f3f3f0',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

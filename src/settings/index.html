@@ -3,62 +3,132 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cat Cursor 3D — ตั้งค่าน้องแมว</title>
+  <title>Cat cursor — ตั้งค่าน้องแมว</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='24' font-size='24'>🐱</text></svg>" />
   <link rel="stylesheet" href="./settings.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="window-shell">
+    <!-- Top Navigation Bar -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-badge">🐾</div>
-        <div>
-          <h1>Cat Cursor 3D</h1>
-          <p class="subtitle">น้องแมว 3D วิ่งตามเมาส์บน Windows</p>
+        <div class="cat-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 32" width="28" height="25">
+            <path d="M6 14 L8 3 Q12 6 14 9 Q18 8 22 9 Q24 6 28 3 L30 14 Q32 22 26 27 Q18 30 10 27 Q4 22 6 14 Z" fill="#181920"/>
+            <path d="M27 25 Q33 25 34 28" stroke="#181920" stroke-width="3" stroke-linecap="round" fill="none"/>
+            <circle cx="13.5" cy="17.5" r="3.2" fill="#f3b72e"/>
+            <circle cx="13.5" cy="17.5" r="1.8" fill="#111217"/>
+            <circle cx="22.5" cy="17.5" r="3.2" fill="#f3b72e"/>
+            <circle cx="22.5" cy="17.5" r="1.8" fill="#111217"/>
+          </svg>
         </div>
+        <span class="brand-title">Cat cursor</span>
       </div>
-      <div class="topbar-actions">
-        <button id="btn-toggle-visible" class="pill-btn primary" type="button">แสดงน้องแมวอยู่</button>
+
+      <div class="topbar-pills">
+        <button id="top-btn-pets" class="nav-pill" type="button">เลือกน้องแมว</button>
+        <button id="top-btn-states" class="nav-pill" type="button">ลองท่าทางทั้งหมด</button>
+        <button id="top-btn-gear" class="icon-pill" type="button" title="ตั้งค่าเคอร์เซอร์ &amp; ระบบ">⚙️</button>
+        <button id="top-avatar-btn" class="avatar-ring" type="button" title="เปลี่ยนน้องแมว">
+          <span id="top-avatar-sprite" class="sprite-thumb"></span>
+        </button>
       </div>
     </header>
 
-    <main class="layout">
-      <!-- Live Sticker Studio Preview -->
-      <section class="preview-card">
-        <div class="preview-stage">
-          <div class="preview-rug"></div>
-          <canvas id="preview-canvas"></canvas>
-          <span id="preview-breed-pill" class="breed-pill">แมวดำ · Midnight</span>
+    <!-- Main 3-Column Studio Layout -->
+    <main class="studio-grid">
+      <!-- Left Column: Hero Copy + Enable Switch + Companion Info -->
+      <section class="left-col">
+        <div class="hero-copy">
+          <h1>เมาส์ของคุณคือน้องแมว</h1>
+          <p>
+            จุดเล็กๆ ข้างตัวคือตำแหน่งคลิกจริง เปลี่ยนสายพันธุ์ ขนาด หรือตั้งค่าจุดชี้เมาส์ได้ทางขวา
+          </p>
         </div>
-        <div class="preview-actions">
-          <button id="btn-meow" class="action-chip" type="button">💬 เหมียว</button>
-          <button id="btn-scroll" class="action-chip" type="button">🌀 ม้วนตัว</button>
-          <button id="btn-dizzy" class="action-chip" type="button">💫 มึนหัว</button>
-          <button id="btn-nap" class="action-chip" type="button">💤 นอนหลับ</button>
-          <button id="btn-collar" class="action-chip" type="button">🔔 ปลอกคอ: ปิด</button>
+
+        <div class="toggle-card">
+          <div class="toggle-meta">
+            <strong id="lbl-active-title">เปิดใช้งานน้องแมว</strong>
+            <span id="lbl-active-sub">กำลังวิ่งตามเมาส์บนหน้าจอ</span>
+          </div>
+          <button id="btn-toggle-visible" class="gold-switch on" type="button" role="switch" aria-checked="true">
+            <span class="knob"></span>
+          </button>
         </div>
-        <p class="shortcut-hint">
-          คีย์ลัดทั่วเครื่อง: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> ซ่อน/แสดง ·
-          <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> เปิดหน้าตั้งค่า
-        </p>
+
+        <div class="companion-card">
+          <span id="companion-sprite" class="companion-thumb"></span>
+          <div class="companion-text">
+            <span class="companion-kicker">น้องแมวปัจจุบัน</span>
+            <strong id="companion-name">แมวดำ · Midnight</strong>
+          </div>
+        </div>
+
+        <div class="footer-note">
+          <p>
+            ปิดหน้าต่างนี้น้องแมวยังทำงานต่อที่ไอคอนมุมขวาล่าง<br />
+            คีย์ลัด: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> ซ่อน/แสดง ·
+            <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> ตั้งค่า
+          </p>
+          <button id="btn-quit" class="quit-link" type="button">ออกจากโปรแกรม Cat cursor</button>
+        </div>
       </section>
 
-      <!-- Controls Panel -->
-      <section class="controls-col">
-        <div class="section-card">
-          <div class="section-head">
-            <h2>เลือกน้องแมว (2.5D Sticker)</h2>
-            <span class="badge">แมวของฉัน 4 ตัว + 8 สายพันธุ์</span>
-          </div>
-          <div id="breed-grid" class="breed-grid"></div>
+      <!-- Center Column: Golden Rug Live Stage + 6 Pose Thumbnails -->
+      <section class="center-col">
+        <div class="rug-stage">
+          <div class="golden-rug"></div>
+          <canvas id="preview-canvas" title="คลิกเพื่อเล่นกับน้องแมว"></canvas>
+        </div>
+
+        <div id="states-grid" class="states-grid">
+          <button class="state-card" data-demo="walk" type="button">
+            <span class="state-sprite" data-pose="2"></span>
+            <span class="state-label">เดิน (Move)</span>
+          </button>
+          <button class="state-card" data-demo="click" type="button">
+            <span class="state-sprite" data-pose="4"></span>
+            <span class="state-label">คลิก (Click)</span>
+          </button>
+          <button class="state-card" data-demo="scroll" type="button">
+            <span class="state-sprite" data-pose="5"></span>
+            <span class="state-label">เลื่อน (Scroll)</span>
+          </button>
+          <button class="state-card" data-demo="dizzy" type="button">
+            <span class="state-sprite" data-pose="6"></span>
+            <span class="state-label">เขย่า (Shake)</span>
+          </button>
+          <button class="state-card" data-demo="sleep" type="button">
+            <span class="state-sprite" data-pose="7"></span>
+            <span class="state-label">นอนพัก (Rest)</span>
+          </button>
+          <button class="state-card" data-demo="meow" type="button">
+            <span class="state-sprite" data-pose="0"></span>
+            <span class="meow-mini-tag">MEOW!</span>
+            <span class="state-label">เหมียว (Meow)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Floating Settings Card (Tabs: Pets / Cursor / General) -->
+      <aside class="settings-drawer">
+        <div class="drawer-tabs" role="tablist">
+          <button class="tab-pill active" data-tab="pets" type="button">สัตว์เลี้ยง</button>
+          <button class="tab-pill" data-tab="cursor" type="button">เคอร์เซอร์</button>
+          <button class="tab-pill" data-tab="general" type="button">ทั่วไป</button>
+        </div>
+
+        <!-- TAB 1: PETS -->
+        <div id="tab-pets" class="tab-pane active">
+          <div id="breed-grid" class="breed-sections"></div>
 
           <div id="custom-colors" class="custom-colors hidden">
             <label class="color-field">
-              <span>สีขนหลัก</span>
+              <span>สีขน</span>
               <input id="color-body" type="color" value="#2b2d36" />
             </label>
             <label class="color-field">
-              <span>สีลาย / ถุงเท้า</span>
+              <span>สีอก/เท้า</span>
               <input id="color-accent" type="color" value="#f4a261" />
             </label>
             <label class="color-field">
@@ -68,94 +138,113 @@
           </div>
         </div>
 
-        <div class="section-card">
-          <div class="section-head">
-            <h2>การเคลื่อนไหว &amp; จุดชี้เมาส์</h2>
+        <!-- TAB 2: CURSOR & SIZE -->
+        <div id="tab-cursor" class="tab-pane">
+          <p class="pane-caption">แสดงตำแหน่งจุดที่คุณคลิกเมาส์จริง</p>
+
+          <div class="ptr-cards">
+            <button data-ptr="paw" class="ptr-card" type="button">
+              <span class="ptr-icon">🐾</span>
+              <span class="ptr-title">อุ้งเท้า</span>
+            </button>
+            <button data-ptr="dot" class="ptr-card active" type="button">
+              <span class="ptr-icon dot-icon">●</span>
+              <span class="ptr-title">จุดกลม</span>
+            </button>
+            <button data-ptr="none" class="ptr-card" type="button">
+              <span class="ptr-icon">↖</span>
+              <span class="ptr-title">เมาส์เดิม</span>
+            </button>
           </div>
 
-          <div class="mode-row">
-            <button id="mode-follow" class="seg-btn active" type="button">วิ่งตามข้างเมาส์ (ไม่บังคลิก)</button>
-            <button id="mode-cursor" class="seg-btn" type="button">เกาะติดปลายเมาส์</button>
-          </div>
-
-          <div class="inline-row">
-            <span class="field-caption">สัญลักษณ์จุดคลิก (Pointer)</span>
-            <div class="fps-pills">
-              <button data-ptr="paw" class="ptr-btn" type="button">🐾 อุ้งเท้า</button>
-              <button data-ptr="dot" class="ptr-btn active" type="button">● จุดกลม</button>
-              <button data-ptr="none" class="ptr-btn" type="button">ซ่อน</button>
+          <div class="group-card">
+            <div class="mode-seg">
+              <button id="mode-follow" class="seg-btn active" type="button">วิ่งตามข้างเมาส์</button>
+              <button id="mode-cursor" class="seg-btn" type="button">เกาะติดปลายเมาส์</button>
             </div>
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>ขนาดตัวน้องแมว</span>
-              <strong id="val-size">100%</strong>
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>ขนาดตัวน้องแมว</span>
+                <strong id="val-size">100%</strong>
+              </div>
+              <input id="range-size" type="range" min="60" max="180" step="5" value="100" />
             </div>
-            <input id="range-size" type="range" min="60" max="180" step="5" value="100" />
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>ความเร็วในการวิ่ง</span>
-              <strong id="val-speed">1.0x</strong>
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>ความเร็วในการวิ่ง</span>
+                <strong id="val-speed">1.0x</strong>
+              </div>
+              <input id="range-speed" type="range" min="50" max="200" step="10" value="100" />
             </div>
-            <input id="range-speed" type="range" min="50" max="200" step="10" value="100" />
-          </div>
 
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>ระยะห่างจากปลายเมาส์</span>
-              <strong id="val-dist">56 px</strong>
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>ระยะห่างจากปลายเมาส์</span>
+                <strong id="val-dist">52 px</strong>
+              </div>
+              <input id="range-dist" type="range" min="36" max="110" step="2" value="52" />
             </div>
-            <input id="range-dist" type="range" min="36" max="110" step="2" value="56" />
+
+            <div class="row-between">
+              <div>
+                <strong class="row-title">ใส่ปลอกคอ (แมวดำ)</strong>
+                <span class="row-sub">สลับปลอกคอแดงกระดิ่งเงิน</span>
+              </div>
+              <input id="chk-collar" class="accent-check" type="checkbox" />
+            </div>
           </div>
         </div>
 
-        <div class="section-card">
-          <div class="section-head">
-            <h2>เสียง &amp; ประหยัดพลังงาน</h2>
-          </div>
-
-          <div class="toggle-row">
-            <label class="switch-label">
-              <input id="chk-sound" type="checkbox" checked />
-              <span>เปิดเสียงเหมียว / เสียงคราง (Purr) / เสียงคลิก</span>
-            </label>
-          </div>
-
-          <div class="slider-group">
-            <div class="slider-label">
-              <span>ระดับเสียง</span>
-              <strong id="val-vol">45%</strong>
+        <!-- TAB 3: GENERAL & AUDIO -->
+        <div id="tab-general" class="tab-pane">
+          <div class="group-card">
+            <div class="row-between">
+              <div>
+                <strong class="row-title">เสียงน้องแมว</strong>
+                <span class="row-sub">เหมียว, คราง Purr ตอนหลับ, เสียงตบ</span>
+              </div>
+              <input id="chk-sound" class="accent-check" type="checkbox" checked />
             </div>
-            <input id="range-vol" type="range" min="0" max="100" step="5" value="45" />
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <span>ระดับเสียง</span>
+                <strong id="val-vol">45%</strong>
+              </div>
+              <input id="range-vol" type="range" min="0" max="100" step="5" value="45" />
+            </div>
           </div>
 
-          <div class="inline-row">
-            <span class="field-caption">เฟรมเรต (FPS)</span>
+          <div class="group-card">
+            <div class="slider-head">
+              <span>จำกัดเฟรมเรต (FPS)</span>
+            </div>
             <div class="fps-pills">
               <button data-fps="60" class="fps-btn active" type="button">60 FPS</button>
               <button data-fps="30" class="fps-btn" type="button">30 FPS</button>
               <button data-fps="20" class="fps-btn" type="button">20 FPS (Eco)</button>
             </div>
-          </div>
 
-          <div class="toggle-row">
-            <label class="switch-label">
-              <input id="chk-eco" type="checkbox" checked />
-              <span>ลดเฟรมเรตอัตโนมัติตอนแมวนอนหลับ</span>
-            </label>
-          </div>
+            <div class="row-between">
+              <div>
+                <strong class="row-title">โหมดประหยัดพลังงานตอนหลับ</strong>
+                <span class="row-sub">ลด FPS อัตโนมัติขณะแมวนอนพัก</span>
+              </div>
+              <input id="chk-eco" class="accent-check" type="checkbox" checked />
+            </div>
 
-          <div class="toggle-row">
-            <label class="switch-label">
-              <input id="chk-startup" type="checkbox" />
-              <span>เปิดโปรแกรมอัตโนมัติเมื่อเปิดเครื่อง Windows</span>
-            </label>
+            <div class="row-between">
+              <div>
+                <strong class="row-title">เปิดพร้อม Windows อัตโนมัติ</strong>
+                <span class="row-sub">ให้น้องแมวมารอทันทีที่เปิดเครื่อง</span>
+              </div>
+              <input id="chk-startup" class="accent-check" type="checkbox" />
+            </div>
           </div>
         </div>
-      </section>
+      </aside>
     </main>
   </div>
   <script type="module" src="./settings.ts"></script>

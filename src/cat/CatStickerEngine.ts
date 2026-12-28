@@ -1,10 +1,16 @@
 import {
   CatAnimState,
-  CatPalette,
   CatSettings,
   DEFAULT_SETTINGS
 } from '../types';
-import { getPaletteForSettings } from './breeds';
+import {
+  ATLAS_CELL_SIZE,
+  AtlasPose,
+  getAtlasUrlForSettings,
+  getCustomTintedAtlas,
+  loadImage,
+  SPRITE_ATLAS_URLS
+} from './spriteAtlases';
 import { CatSoundEngine } from './sound';
 
 interface Particle {
@@ -14,7 +20,7 @@ interface Particle {
   vy: number;
   life: number;
   maxLife: number;
-  kind: 'dust' | 'sparkle' | 'zzz' | 'heart' | 'ring' | 'meow';
+  kind: 'dust' | 'sparkle' | 'zzz' | 'heart' | 'ring';
   color?: string;
 }
 
@@ -34,14 +40,10 @@ export class CatStickerEngine {
   private ctx: CanvasRenderingContext2D;
   private previewMode: boolean;
   private settings: CatSettings;
-  private palette: CatPalette;
   private sound = new CatSoundEngine();
 
-  // Offscreen buffers for razor-sharp white sticker outline with zero internal seams
-  private catBuf: HTMLCanvasElement;
-  private catCtx: CanvasRenderingContext2D;
-  private outBuf: HTMLCanvasElement;
-  private outCtx: CanvasRenderingContext2D;
+  private activeAtlas: HTMLImageElement | null = null;
+  private tuxedoTemplate: HTMLImageElement | null = null;
 
   private width = window.innerWidth;
   private height = window.innerHeight;
@@ -54,7 +56,8 @@ export class CatStickerEngine {
   private catY = 0;
   private velX = 0;
   private velY = 0;
-  private facing = 1; // 1 = right, -1 = left
+  private facing = -1; // -1 = left (native walk direction), 1 = right
+  private swatSide = -1; // -1 = swat left, 1 = swat right
   private lastPointerX = 0;
   private lastPointerY = 0;
   private pointerX = 0;
@@ -64,18 +67,16 @@ export class CatStickerEngine {
   // Timers
   private elapsed = 0;
   private idleTimer = 0;
-  private blinkTimer = 2.4;
-  private blinkPhase = 0;
-  private earTwitchTimer = 3.2;
-  private earTwitchSide = 1;
-  private earTwitchPhase = 0;
+  private blinkTimer = 2.6;
+  private blinkDuration = 0;
   private clickTimer = 0;
-  private clickPawToggle = 1;
   private pounceTimer = 0;
   private skidTimer = 0;
   private scrollTimer = 0;
   private scrollAngle = 0;
   private dizzyTimer = 0;
+  private walkDemoTimer = 0;
+  private previewSleeping = false;
   private meowBubbleTimer = 0;
   private sleepBlend = 0;
   private zzzSpawnTimer = 0;
@@ -96,18 +97,7 @@ export class CatStickerEngine {
     this.ctx = this.canvas.getContext('2d')!;
     this.previewMode = Boolean(options.previewMode);
     this.settings = { ...DEFAULT_SETTINGS, ...(options.initialSettings ?? {}) };
-    this.palette = getPaletteForSettings(this.settings);
     this.sound.setConfig(this.settings.soundEnabled, this.settings.soundVolume);
-
-    this.catBuf = document.createElement('canvas');
-    this.catBuf.width = 320;
-    this.catBuf.height = 320;
-    this.catCtx = this.catBuf.getContext('2d')!;
-
-    this.outBuf = document.createElement('canvas');
-    this.outBuf.width = 320;
-    this.outBuf.height = 320;
-    this.outCtx = this.outBuf.getContext('2d')!;
 
     this.resize(
       this.canvas.clientWidth || window.innerWidth,
@@ -115,19 +105,36 @@ export class CatStickerEngine {
     );
 
     this.catX = this.width / 2;
-    this.catY = this.height / 2;
+    this.catY = this.previewMode ? this.height * 0.54 : this.height / 2;
     this.targetX = this.catX;
     this.targetY = this.catY;
-    this.pointerX = this.catX;
-    this.pointerY = this.catY;
-    this.lastPointerX = this.catX;
-    this.lastPointerY = this.catY;
+    this.pointerX = this.catX - 42;
+    this.pointerY = this.catY + 38;
+    this.lastPointerX = this.pointerX;
+    this.lastPointerY = this.pointerY;
+
+    this.syncAtlasImage();
+  }
+
+  private syncAtlasImage(): void {
+    const url = getAtlasUrlForSettings(this.settings);
+    loadImage(url).then((img) => {
+      if (!this.disposed && getAtlasUrlForSettings(this.settings) === url) {
+        this.activeAtlas = img;
+      }
+    }).catch(() => {});
+
+    if (this.settings.breed === 'custom' && !this.tuxedoTemplate) {
+      loadImage(SPRITE_ATLAS_URLS['tuxedo']).then((img) => {
+        if (!this.disposed) this.tuxedoTemplate = img;
+      }).catch(() => {});
+    }
   }
 
   public applySettings(next: Partial<CatSettings>): void {
     this.settings = { ...this.settings, ...next };
-    this.palette = getPaletteForSettings(this.settings);
     this.sound.setConfig(this.settings.soundEnabled, this.settings.soundVolume);
+    this.syncAtlasImage();
   }
 
   public getSettings(): CatSettings {
@@ -146,7 +153,7 @@ export class CatStickerEngine {
     this.canvas.height = Math.round(this.height * this.dpr);
     if (this.previewMode) {
       this.catX = this.width / 2;
-      this.catY = this.height * 0.56;
+      this.catY = this.height * 0.52;
     }
   }
 
@@ -203,6 +210,7 @@ export class CatStickerEngine {
       this.wakeUp();
     }
     this.idleTimer = 0;
+    this.walkDemoTimer = 0;
 
     if (button === 2) {
       this.triggerPounce();
@@ -214,8 +222,12 @@ export class CatStickerEngine {
     if (now - this.lastClickTime < 280) {
       this.triggerPounce();
     } else {
-      this.clickTimer = 0.28;
-      this.clickPawToggle *= -1;
+      this.clickTimer = 0.34;
+      if (this.previewMode) {
+        this.swatSide = -1;
+      } else {
+        this.swatSide = this.pointerX <= this.catX ? -1 : 1;
+      }
       this.sound.playBoop();
       this.spawnClickFx();
     }
@@ -231,59 +243,98 @@ export class CatStickerEngine {
       this.wakeUp();
     }
     this.idleTimer = 0;
-    this.scrollTimer = 0.48;
+    this.walkDemoTimer = 0;
+    this.scrollTimer = 0.55;
     if (Math.abs(deltaY) > 10) {
       this.sound.playTrill();
     }
   }
 
+  public triggerWalkDemo(): void {
+    this.previewSleeping = false;
+    this.idleTimer = 0;
+    this.dizzyTimer = 0;
+    this.scrollTimer = 0;
+    this.clickTimer = 0;
+    this.walkDemoTimer = 1.6;
+    this.facing = -1;
+  }
+
+  public triggerClickDemo(): void {
+    this.previewSleeping = false;
+    this.idleTimer = 0;
+    this.dizzyTimer = 0;
+    this.scrollTimer = 0;
+    this.walkDemoTimer = 0;
+    this.clickTimer = 0.45;
+    this.swatSide = -1;
+    this.sound.playBoop();
+    this.spawnClickFx();
+  }
+
   public triggerMeowDemo(): void {
+    this.previewSleeping = false;
     this.triggerPounce();
   }
 
   public triggerDizzy(): void {
+    this.previewSleeping = false;
     this.idleTimer = 0;
-    this.dizzyTimer = 2.1;
+    this.walkDemoTimer = 0;
+    this.dizzyTimer = 2.2;
     this.sound.playDizzy();
   }
 
   public triggerPounce(): void {
+    this.previewSleeping = false;
     this.idleTimer = 0;
-    this.pounceTimer = 0.48;
-    this.meowBubbleTimer = 1.15;
+    this.walkDemoTimer = 0;
+    this.dizzyTimer = 0;
+    this.scrollTimer = 0;
+    this.pounceTimer = 0.5;
+    this.meowBubbleTimer = 1.3;
     this.sound.playMeow(true);
     this.spawnHeartFx();
     this.spawnClickFx();
   }
 
   public triggerScrollDemo(): void {
+    this.previewSleeping = false;
     this.idleTimer = 0;
-    this.scrollTimer = 0.65;
+    this.walkDemoTimer = 0;
+    this.dizzyTimer = 0;
+    this.scrollTimer = 0.85;
     this.sound.playTrill();
   }
 
   public triggerSleepDemo(): void {
+    this.previewSleeping = true;
+    this.walkDemoTimer = 0;
+    this.dizzyTimer = 0;
+    this.scrollTimer = 0;
+    this.clickTimer = 0;
+    this.pounceTimer = 0;
     this.idleTimer = this.settings.sleepAfterSec + 1;
   }
 
   public triggerSkid(): void {
-    this.skidTimer = 0.34;
+    this.skidTimer = 0.32;
     this.spawnDustFx();
   }
 
   private wakeUp(): void {
     this.idleTimer = 0;
-    this.pounceTimer = 0.26;
+    this.pounceTimer = 0.28;
     this.sound.playTrill();
   }
 
   // ===== PARTICLES =====
 
   private spawnClickFx(): void {
-    const x = this.previewMode ? this.catX : this.pointerX;
-    const y = this.previewMode ? this.catY + 12 : this.pointerY;
+    const x = this.previewMode ? this.catX - 38 : this.pointerX;
+    const y = this.previewMode ? this.catY + 34 : this.pointerY;
     this.particles.push({ x, y, vx: 0, vy: 0, life: 0, maxLife: 0.3, kind: 'ring' });
-    const colors = ['#ffd166', '#ff8fab', '#7cc7ff'];
+    const colors = ['#f5b82e', '#ff8fab', '#7cc7ff'];
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.random() * 0.5;
       const spd = 55 + Math.random() * 45;
@@ -304,7 +355,7 @@ export class CatStickerEngine {
     for (let i = 0; i < 4; i++) {
       this.particles.push({
         x: this.catX + (Math.random() - 0.5) * 28,
-        y: this.catY + 18 + (Math.random() - 0.5) * 8,
+        y: this.catY + 26 + (Math.random() - 0.5) * 8,
         vx: -this.facing * (30 + Math.random() * 35),
         vy: -18 - Math.random() * 20,
         life: 0,
@@ -317,7 +368,7 @@ export class CatStickerEngine {
   private spawnHeartFx(): void {
     this.particles.push({
       x: this.catX + (Math.random() - 0.5) * 16,
-      y: this.catY - 44 * this.settings.size,
+      y: this.catY - 48 * this.settings.size,
       vx: (Math.random() - 0.5) * 20,
       vy: -42,
       life: 0,
@@ -328,12 +379,12 @@ export class CatStickerEngine {
 
   private spawnZzzFx(): void {
     this.particles.push({
-      x: this.catX + 18 * this.settings.size,
-      y: this.catY - 22 * this.settings.size,
-      vx: 12,
-      vy: -28,
+      x: this.catX + 12 * this.settings.size,
+      y: this.catY - 14 * this.settings.size,
+      vx: 10,
+      vy: -26,
       life: 0,
-      maxLife: 1.4,
+      maxLife: 1.45,
       kind: 'zzz'
     });
   }
@@ -383,9 +434,10 @@ export class CatStickerEngine {
     if (this.clickTimer > 0) this.clickTimer = Math.max(0, this.clickTimer - dt);
     if (this.pounceTimer > 0) this.pounceTimer = Math.max(0, this.pounceTimer - dt);
     if (this.skidTimer > 0) this.skidTimer = Math.max(0, this.skidTimer - dt);
+    if (this.walkDemoTimer > 0) this.walkDemoTimer = Math.max(0, this.walkDemoTimer - dt);
     if (this.scrollTimer > 0) {
       this.scrollTimer = Math.max(0, this.scrollTimer - dt);
-      this.scrollAngle += dt * 15;
+      this.scrollAngle += dt * 11;
     } else {
       this.scrollAngle = 0;
     }
@@ -394,15 +446,15 @@ export class CatStickerEngine {
 
     if (this.previewMode) {
       this.catX = this.width / 2;
-      this.catY = this.height * 0.58;
+      this.catY = this.height * 0.50;
       this.velX = 0;
       this.velY = 0;
-      this.idleTimer += dt;
       if (this.dizzyTimer > 0) this.animState = 'dizzy';
       else if (this.scrollTimer > 0) this.animState = 'scroll';
+      else if (this.walkDemoTimer > 0) this.animState = 'walk';
       else if (this.pounceTimer > 0) this.animState = 'pounce';
       else if (this.clickTimer > 0) this.animState = 'click';
-      else if (this.idleTimer >= this.settings.sleepAfterSec) this.animState = 'sleep';
+      else if (this.previewSleeping) this.animState = 'sleep';
       else this.animState = 'idle';
     } else {
       this.idleTimer += dt;
@@ -437,14 +489,12 @@ export class CatStickerEngine {
       this.catX += this.velX * dt;
       this.catY += this.velY * dt;
 
-      const pad = 34 * this.settings.size;
+      const pad = 40 * this.settings.size;
       this.catX = Math.max(pad, Math.min(this.width - pad, this.catX));
       this.catY = Math.max(pad, Math.min(this.height - pad, this.catY));
 
-      if (Math.abs(this.velX) > 22) {
+      if (Math.abs(this.velX) > 18) {
         this.facing = this.velX >= 0 ? 1 : -1;
-      } else if (Math.abs(dx) > 12) {
-        this.facing = dx >= 0 ? 1 : -1;
       }
 
       if (this.dizzyTimer > 0) this.animState = 'dizzy';
@@ -454,13 +504,13 @@ export class CatStickerEngine {
       else if (this.scrollTimer > 0) this.animState = 'scroll';
       else if (this.isMouseDown && speedNow > 25) this.animState = 'drag';
       else if (speedNow > 310) this.animState = 'run';
-      else if (speedNow > 26) this.animState = 'walk';
+      else if (speedNow > 24) this.animState = 'walk';
       else if (this.idleTimer >= this.settings.sleepAfterSec) this.animState = 'sleep';
       else this.animState = 'idle';
     }
 
     if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
-      this.walkCycle += dt * (this.animState === 'run' ? 16 : 11);
+      this.walkCycle += dt * (this.animState === 'run' ? 14 : 9.5);
     }
 
     const isSleep = this.animState === 'sleep';
@@ -479,25 +529,52 @@ export class CatStickerEngine {
 
     this.blinkTimer -= dt;
     if (this.blinkTimer <= 0) {
-      this.blinkPhase = 1;
-      this.blinkTimer = 2.6 + Math.random() * 3.4;
+      this.blinkDuration = 0.17;
+      this.blinkTimer = 2.8 + Math.random() * 3.5;
     }
-    if (this.blinkPhase > 0) {
-      this.blinkPhase = Math.max(0, this.blinkPhase - dt * 6.5);
-    }
-
-    this.earTwitchTimer -= dt;
-    if (this.earTwitchTimer <= 0 && !isSleep) {
-      this.earTwitchPhase = 1;
-      this.earTwitchSide = Math.random() > 0.5 ? 1 : -1;
-      this.earTwitchTimer = 2.4 + Math.random() * 4.2;
-    }
-    if (this.earTwitchPhase > 0) {
-      this.earTwitchPhase = Math.max(0, this.earTwitchPhase - dt * 7);
+    if (this.blinkDuration > 0) {
+      this.blinkDuration = Math.max(0, this.blinkDuration - dt);
     }
   }
 
   // ===== RENDERING =====
+
+  private getAtlasSource(): CanvasImageSource | null {
+    if (this.settings.breed === 'custom') {
+      const base = this.tuxedoTemplate ?? this.activeAtlas;
+      if (!base) return null;
+      return getCustomTintedAtlas(
+        base,
+        this.settings.customBody,
+        this.settings.customAccent,
+        this.settings.customEye
+      );
+    }
+    return this.activeAtlas;
+  }
+
+  private pickPose(): AtlasPose {
+    switch (this.animState) {
+      case 'dizzy':
+        return AtlasPose.Dizzy;
+      case 'scroll':
+        return AtlasPose.Scroll;
+      case 'sleep':
+        return AtlasPose.Sleep;
+      case 'click':
+        return AtlasPose.Click;
+      case 'walk':
+      case 'run':
+      case 'drag':
+      case 'skid':
+        return Math.sin(this.walkCycle) >= 0 ? AtlasPose.WalkA : AtlasPose.WalkB;
+      case 'pounce':
+        return this.pounceTimer > 0.25 ? AtlasPose.Click : AtlasPose.Sit;
+      case 'idle':
+      default:
+        return this.blinkDuration > 0 ? AtlasPose.Blink : AtlasPose.Sit;
+    }
+  }
 
   private render(dt: number): void {
     const ctx = this.ctx;
@@ -510,831 +587,238 @@ export class CatStickerEngine {
       return;
     }
 
-    const unit = (this.previewMode ? Math.min(this.width, this.height) * 0.0052 : 1.0) * this.settings.size;
+    const basePx = this.previewMode ? Math.min(this.width, this.height) * 0.62 : 96;
+    const drawSize = basePx * (this.previewMode ? 1.0 : this.settings.size);
+    const fxScale = drawSize / 96;
 
-    // 1. Draw pointer indicator (dot or paw print) at cursor spot when in follow mode
-    if (!this.previewMode && this.settings.mode === 'follow' && this.settings.pointerStyle !== 'none') {
-      this.drawPointerMarker(ctx, this.pointerX, this.pointerY, this.settings.pointerStyle);
+    // 1. Draw pointer indicator (dot or paw print)
+    if (this.settings.pointerStyle !== 'none') {
+      if (this.previewMode) {
+        this.drawPointerMarker(
+          ctx,
+          this.catX - drawSize * 0.34,
+          this.catY + drawSize * 0.42,
+          this.settings.pointerStyle,
+          1.15
+        );
+      } else if (this.settings.mode === 'follow') {
+        this.drawPointerMarker(ctx, this.pointerX, this.pointerY, this.settings.pointerStyle, 1.0);
+      }
     }
 
-    // 2. Render cat into offscreen buffer at crisp internal resolution
-    const bufSize = 320;
-    const c = this.catCtx;
-    c.clearRect(0, 0, bufSize, bufSize);
-    c.save();
-    c.translate(bufSize / 2, bufSize * 0.62);
-    c.scale(2.2, 2.2);
+    const atlas = this.getAtlasSource();
+    if (atlas) {
+      const pose = this.pickPose();
+      const sx = (pose % 4) * ATLAS_CELL_SIZE;
+      const sy = Math.floor(pose / 4) * ATLAS_CELL_SIZE;
 
-    this.drawCatIllustration(c);
-    c.restore();
+      // Secondary squash, bounce & rotation for silky 2.5D life
+      let hopY = 0;
+      let rot = 0;
+      let scaleX = 1;
+      let scaleY = 1;
+      let flipX = 1;
 
-    // 3. Create solid white silhouette in outBuf for crisp sticker outline
-    const oc = this.outCtx;
-    oc.globalCompositeOperation = 'source-over';
-    oc.clearRect(0, 0, bufSize, bufSize);
-    oc.drawImage(this.catBuf, 0, 0);
-    oc.globalCompositeOperation = 'source-in';
-    oc.fillStyle = '#ffffff';
-    oc.fillRect(0, 0, bufSize, bufSize);
-    oc.globalCompositeOperation = 'source-over';
+      if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
+        const bounce = Math.abs(Math.sin(this.walkCycle));
+        hopY = -bounce * (this.animState === 'run' ? 9 : 4.5) * fxScale;
+        rot = Math.sin(this.walkCycle * 2) * 0.045;
+        scaleX = 1 + (0.5 - bounce) * 0.04;
+        scaleY = 1 - (0.5 - bounce) * 0.04;
+        // Walk cells in atlas face LEFT (-1); flip when moving RIGHT (+1)
+        flipX = this.facing === 1 ? -1 : 1;
+      } else if (this.animState === 'skid') {
+        rot = this.facing * -0.14;
+        flipX = this.facing === 1 ? -1 : 1;
+      } else if (this.animState === 'pounce') {
+        const arc = Math.sin((1 - this.pounceTimer / 0.5) * Math.PI);
+        hopY = -arc * 24 * fxScale;
+        scaleY = 1 + arc * 0.08;
+        scaleX = 1 - arc * 0.05;
+      } else if (this.animState === 'click') {
+        const swat = Math.sin((1 - this.clickTimer / 0.34) * Math.PI);
+        scaleY = 1 + swat * 0.05;
+        scaleX = 1 - swat * 0.03;
+        // Click cell in atlas swats LEFT (-1); flip if swatting RIGHT (+1)
+        flipX = this.swatSide === 1 ? -1 : 1;
+      } else if (this.animState === 'scroll') {
+        rot = this.scrollAngle * (this.facing === 1 ? 1 : -1);
+      } else if (this.animState === 'dizzy') {
+        rot = Math.sin(this.elapsed * 11) * 0.09;
+      } else if (this.animState === 'sleep') {
+        const br = Math.sin(this.elapsed * 1.9) * 0.025;
+        scaleX = 1 + br;
+        scaleY = 1 - br * 0.8;
+      } else {
+        // Gentle idle breathing + subtle curious tilt toward cursor
+        const br = Math.sin(this.elapsed * 2.8) * 0.018;
+        scaleX = 1 - br * 0.5;
+        scaleY = 1 + br;
+        if (!this.previewMode) {
+          const lookDx = Math.max(-1, Math.min(1, (this.pointerX - this.catX) / 180));
+          rot = lookDx * 0.035;
+        }
+      }
 
-    // 4. Soft ground shadow on main canvas
-    const drawSize = (bufSize / 2.2) * unit;
-    const hopY = this.animState === 'pounce'
-      ? -Math.sin((1 - this.pounceTimer / 0.48) * Math.PI) * 26 * unit
-      : (this.animState === 'walk' || this.animState === 'run')
-        ? -Math.abs(Math.sin(this.walkCycle)) * (this.animState === 'run' ? 8 : 4) * unit
-        : 0;
+      // Soft ground contact shadow (skip duplicate dark shadow on preview golden rug)
+      if (!this.previewMode) {
+        ctx.save();
+        const shY = this.catY + drawSize * 0.42;
+        const shScale = Math.max(0.65, 1 + hopY / (65 * fxScale));
+        const grad = ctx.createRadialGradient(this.catX, shY, 2, this.catX, shY, drawSize * 0.34 * shScale);
+        grad.addColorStop(0, 'rgba(15, 18, 28, 0.25)');
+        grad.addColorStop(1, 'rgba(15, 18, 28, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(this.catX, shY, drawSize * 0.34 * shScale, drawSize * 0.11 * shScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
-    ctx.save();
-    const shScale = Math.max(0.65, 1 + hopY / (60 * unit));
-    const shY = this.catY + 22 * unit;
-    const grad = ctx.createRadialGradient(this.catX, shY, 2, this.catX, shY, 30 * unit * shScale);
-    grad.addColorStop(0, 'rgba(15, 18, 28, 0.28)');
-    grad.addColorStop(1, 'rgba(15, 18, 28, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.ellipse(this.catX, shY, 30 * unit * shScale, 11 * unit * shScale, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+      // Draw crisp HD Soft-Matte Vinyl sprite
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (this.animState === 'scroll') {
+        // Rotate scroll ball around its visual center
+        ctx.translate(this.catX, this.catY + drawSize * 0.06);
+        ctx.rotate(rot);
+        ctx.scale(flipX * scaleX, scaleY);
+        ctx.drawImage(atlas, sx, sy, ATLAS_CELL_SIZE, ATLAS_CELL_SIZE, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+      } else {
+        // Pivot near feet baseline so breathing & bounces stay grounded
+        const footY = this.catY + hopY + drawSize * 0.44;
+        ctx.translate(this.catX, footY);
+        ctx.rotate(rot);
+        ctx.scale(flipX * scaleX, scaleY);
+        ctx.drawImage(
+          atlas,
+          sx,
+          sy,
+          ATLAS_CELL_SIZE,
+          ATLAS_CELL_SIZE,
+          -drawSize / 2,
+          -drawSize * 0.95,
+          drawSize,
+          drawSize
+        );
+      }
+      ctx.restore();
 
-    // 5. Stamp crisp white sticker outline + draw cat on top
-    const dx = this.catX - drawSize * 0.5;
-    const dy = this.catY + hopY - drawSize * 0.62;
-    const outlineR = Math.max(2.0, 2.8 * unit);
-    const steps = 10;
-    for (let i = 0; i < steps; i++) {
-      const a = (i / steps) * Math.PI * 2;
-      ctx.drawImage(
-        this.outBuf,
-        dx + Math.cos(a) * outlineR,
-        dy + Math.sin(a) * outlineR,
-        drawSize,
-        drawSize
-      );
+      // 4-point golden dizzy stars (matching Soft-Matte Vinyl mockup!)
+      if (this.animState === 'dizzy') {
+        this.drawDizzySparkles(ctx, this.catX, this.catY - drawSize * 0.15, fxScale);
+      }
+
+      // Crisp comic MEOW! speech bubble (matching Soft-Matte Vinyl mockup!)
+      if (this.meowBubbleTimer > 0) {
+        this.drawMeowBubble(
+          ctx,
+          this.catX - drawSize * 0.38,
+          this.catY + hopY - drawSize * 0.44,
+          fxScale
+        );
+      }
     }
-    ctx.drawImage(this.catBuf, dx, dy, drawSize, drawSize);
 
-    // 6. Dizzy orbiting stars + MEOW! comic bubble
-    if (this.animState === 'dizzy') {
-      this.drawDizzyStars(ctx, this.catX, this.catY - 26 * unit, unit);
-    }
-    if (this.meowBubbleTimer > 0) {
-      this.drawMeowBubble(ctx, this.catX, this.catY + hopY - 56 * unit, unit);
-    }
-
-    // 7. Particles
-    this.updateAndDrawParticles(ctx, dt, unit);
-
+    this.updateAndDrawParticles(ctx, dt, fxScale);
     ctx.restore();
   }
 
-  private drawPointerMarker(ctx: CanvasRenderingContext2D, x: number, y: number, style: 'dot' | 'paw'): void {
+  private drawPointerMarker(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    style: 'dot' | 'paw',
+    scale = 1
+  ): void {
     ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
     if (style === 'dot') {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#181a22';
+      ctx.fillStyle = '#16181f';
       ctx.beginPath();
-      ctx.arc(x, y, 3.6, 0, Math.PI * 2);
+      ctx.arc(0, 0, 4.1, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      ctx.translate(x, y);
-      ctx.fillStyle = '#ffffff';
       const drawPaw = (rScale: number) => {
         ctx.beginPath();
-        ctx.ellipse(0, 2.5, 5.2 * rScale, 4.2 * rScale, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 2.8, 5.6 * rScale, 4.4 * rScale, 0, 0, Math.PI * 2);
         ctx.fill();
-        const toes: Array<[number, number]> = [[-5.2, -3.2], [-1.8, -5.4], [1.8, -5.4], [5.2, -3.2]];
+        const toes: Array<[number, number]> = [[-5.6, -3.2], [-1.9, -5.8], [1.9, -5.8], [5.6, -3.2]];
         for (const [tx, ty] of toes) {
           ctx.beginPath();
-          ctx.ellipse(tx, ty, 2.0 * rScale, 2.5 * rScale, 0, 0, Math.PI * 2);
+          ctx.ellipse(tx, ty, 2.1 * rScale, 2.7 * rScale, 0, 0, Math.PI * 2);
           ctx.fill();
         }
       };
-      drawPaw(1.35);
-      ctx.fillStyle = '#181a22';
-      drawPaw(0.95);
+      ctx.fillStyle = '#ffffff';
+      drawPaw(1.38);
+      ctx.fillStyle = '#16181f';
+      drawPaw(0.96);
     }
     ctx.restore();
   }
 
-  // ===== 2.5D ILLUSTRATED STICKER CAT POSES =====
-
-  private drawCatIllustration(c: CanvasRenderingContext2D): void {
-    if (this.animState === 'scroll') {
-      this.drawScrollBallPose(c);
-    } else if (this.animState === 'dizzy') {
-      this.drawDizzyBackPose(c);
-    } else if (this.animState === 'sleep' || this.sleepBlend > 0.5) {
-      this.drawSleepPose(c);
-    } else if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
-      this.drawWalkPose(c);
-    } else {
-      this.drawSitPose(c);
-    }
-  }
-
-  /** Signature graceful seated pose from catcursor.space */
-  private drawSitPose(c: CanvasRenderingContext2D): void {
-    const p = this.palette;
-    const breath = Math.sin(this.elapsed * 3.0) * 0.025;
-    const lookX = this.previewMode
-      ? Math.sin(this.elapsed * 0.8) * 3.5
-      : Math.max(-4.5, Math.min(4.5, (this.targetX - this.catX) * 0.035));
-    const lookY = this.previewMode
-      ? Math.cos(this.elapsed * 1.1) * 1.8
-      : Math.max(-2.8, Math.min(2.8, (this.targetY - this.catY) * 0.03));
-
-    const swat = this.animState === 'click' ? Math.sin((1 - this.clickTimer / 0.28) * Math.PI) : 0;
-
-    c.save();
-    c.scale(1 - breath * 0.4, 1 + breath);
-
-    // 1. Slender resting tail curled out to the side
-    const tailWag = Math.sin(this.elapsed * 2.4) * 3.2;
-    const tailDir = this.facing;
-    c.save();
-    c.strokeStyle = p.tailTip ?? (p.pattern === 'siamese' || p.pattern === 'calicoWhite' ? p.accent : p.body);
-    c.lineWidth = 5.6;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(tailDir * 11, 14);
-    c.quadraticCurveTo(tailDir * 28, 17 + tailWag * 0.5, tailDir * 36, 11 + tailWag);
-    c.stroke();
-    // Base segment in body color if tailTip differs
-    if (p.tailTip || p.pattern === 'siamese' || p.pattern === 'calicoWhite') {
-      c.strokeStyle = p.body;
-      c.beginPath();
-      c.moveTo(tailDir * 11, 14);
-      c.quadraticCurveTo(tailDir * 20, 16 + tailWag * 0.25, tailDir * 25, 15 + tailWag * 0.5);
-      c.stroke();
-    }
-    c.restore();
-
-    // 2. Seated pear-shaped body (sleek & graceful!)
-    c.save();
-    c.beginPath();
-    c.moveTo(-13, -10);
-    c.bezierCurveTo(-15, 2, -17, 13, -14, 18);
-    c.quadraticCurveTo(0, 21, 14, 18);
-    c.bezierCurveTo(17, 13, 15, 2, 13, -10);
-    c.closePath();
-    c.fillStyle = p.body;
-    c.fill();
-
-    c.save();
-    c.clip();
-    this.drawTorsoCoat(c, p, 'sit');
-    // Soft 2.5D studio rim highlight on upper-left shoulder
-    const bodyGrad = c.createLinearGradient(-16, -12, 16, 18);
-    bodyGrad.addColorStop(0, 'rgba(255,255,255,0.16)');
-    bodyGrad.addColorStop(0.45, 'rgba(255,255,255,0.0)');
-    bodyGrad.addColorStop(1, 'rgba(0,0,0,0.16)');
-    c.fillStyle = bodyGrad;
-    c.fillRect(-20, -16, 40, 42);
-    c.restore();
-    c.restore();
-
-    // 3. Cute front paws tucked neatly (or swatting on click!)
-    const pawColor = p.paw ?? (p.pattern === 'tuxedo' || p.pattern === 'siamese' ? p.secondary : p.body);
-    const drawFrontPaw = (px: number, py: number, liftY: number, reachX: number) => {
-      c.save();
-      c.translate(px + reachX, py - liftY);
-      c.fillStyle = pawColor;
-      c.beginPath();
-      c.ellipse(0, 0, 4.4, 3.2, 0, 0, Math.PI * 2);
-      c.fill();
-      c.restore();
-    };
-    const lSwat = this.clickPawToggle > 0 ? swat : 0;
-    const rSwat = this.clickPawToggle < 0 ? swat : 0;
-    drawFrontPaw(-6.5, 17.5, lSwat * 11, -lSwat * 7);
-    drawFrontPaw(6.5, 17.5, rSwat * 11, rSwat * 7);
-
-    // 4. Collar & bell (if enabled)
-    if (this.settings.showCollar) {
-      this.drawCollar2D(c, p, 0, -9.5, 12.5);
-    }
-
-    // 5. Sleek expressive Head + Ears + Big Glowing Eyes
-    c.save();
-    c.translate(lookX * 0.45, -20 + lookY * 0.35 - swat * 2);
-    c.rotate(lookX * 0.025);
-    this.drawCatHead2D(c, p, lookX, lookY);
-    c.restore();
-
-    c.restore();
-  }
-
-  /** Trotting / Running 3/4 side profile pose with happy upright tail */
-  private drawWalkPose(c: CanvasRenderingContext2D): void {
-    const p = this.palette;
-    const dir = this.facing;
-    const bounce = Math.abs(Math.sin(this.walkCycle)) * (this.animState === 'run' ? 4.2 : 2.2);
-    const legA = Math.sin(this.walkCycle) * 7;
-    const legB = -legA;
-    const pawCol = p.paw ?? (p.pattern === 'tuxedo' || p.pattern === 'siamese' ? p.secondary : p.body);
-
-    c.save();
-    c.scale(dir, 1);
-    c.translate(0, -bounce);
-
-    // 1. Happy upright S-curved tail
-    const tailSway = Math.sin(this.elapsed * 7) * 3;
-    c.save();
-    c.strokeStyle = p.tailTip ?? (p.pattern === 'siamese' || p.pattern === 'calicoWhite' ? p.accent : p.body);
-    c.lineWidth = 5.4;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(-16, 2);
-    c.bezierCurveTo(-28, -4, -27, -20, -21 + tailSway * 0.5, -26);
-    c.stroke();
-    c.restore();
-
-    // 2. Far legs
-    const drawLeg = (lx: number, offset: number, back: boolean) => {
-      c.save();
-      c.translate(lx + offset * 0.6, 10);
-      c.rotate((-offset * 0.055));
-      c.fillStyle = back ? shadeHex(p.body, -14) : p.body;
-      c.beginPath();
-      c.roundRect(-3.4, -2, 6.8, 12, 3.4);
-      c.fill();
-      c.fillStyle = back ? shadeHex(pawCol, -12) : pawCol;
-      c.beginPath();
-      c.ellipse(1, 9.5, 4.2, 2.8, 0, 0, Math.PI * 2);
-      c.fill();
-      c.restore();
-    };
-    drawLeg(-11, legB, true);
-    drawLeg(9, legA, true);
-
-    // 3. Sleek elongated walking torso
-    c.save();
-    c.beginPath();
-    c.ellipse(-1, 3, 18, 11.5, -0.06, 0, Math.PI * 2);
-    c.fillStyle = p.body;
-    c.fill();
-    c.save();
-    c.clip();
-    this.drawTorsoCoat(c, p, 'walk');
-    const g = c.createLinearGradient(-18, -10, 18, 14);
-    g.addColorStop(0, 'rgba(255,255,255,0.16)');
-    g.addColorStop(0.5, 'rgba(255,255,255,0)');
-    g.addColorStop(1, 'rgba(0,0,0,0.16)');
-    c.fillStyle = g;
-    c.fillRect(-24, -14, 48, 32);
-    c.restore();
-    c.restore();
-
-    // 4. Near legs
-    drawLeg(-9, legA, false);
-    drawLeg(11, legB, false);
-
-    // 5. Collar
-    if (this.settings.showCollar) {
-      this.drawCollar2D(c, p, 10, -4, 9.5);
-    }
-
-    // 6. Head turned forward toward movement
-    c.save();
-    c.translate(14, -11);
-    c.rotate(Math.sin(this.walkCycle) * 0.04);
-    this.drawCatHead2D(c, p, 3.2, 0.5);
-    c.restore();
-
-    c.restore();
-  }
-
-  /** Curled into an adorable rolling furball when scrolling */
-  private drawScrollBallPose(c: CanvasRenderingContext2D): void {
-    const p = this.palette;
-    c.save();
-    c.translate(0, 4);
-    c.rotate(this.scrollAngle * this.facing);
-
-    // Outer furball
-    c.beginPath();
-    c.arc(0, 0, 19, 0, Math.PI * 2);
-    c.fillStyle = p.body;
-    c.fill();
-
-    c.save();
-    c.clip();
-    this.drawTorsoCoat(c, p, 'sit');
-    const g = c.createRadialGradient(-6, -7, 2, 0, 0, 21);
-    g.addColorStop(0, 'rgba(255,255,255,0.2)');
-    g.addColorStop(0.6, 'rgba(255,255,255,0)');
-    g.addColorStop(1, 'rgba(0,0,0,0.18)');
-    c.fillStyle = g;
-    c.fillRect(-22, -22, 44, 44);
-    c.restore();
-
-    // Little tucked ear nubs & happy closed eyes
-    c.fillStyle = p.body;
-    c.beginPath();
-    c.moveTo(-11, -13); c.lineTo(-7, -23); c.lineTo(-2, -16); c.closePath();
-    c.moveTo(11, -13); c.lineTo(7, -23); c.lineTo(2, -16); c.closePath();
-    c.fill();
-
-    c.strokeStyle = isDarkColor(p.body) ? '#f7ba32' : '#1b1d24';
-    c.lineWidth = 2.0;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.arc(-6, -2, 3.2, Math.PI + 0.3, -0.3);
-    c.stroke();
-    c.beginPath();
-    c.arc(6, -2, 3.2, Math.PI + 0.3, -0.3);
-    c.stroke();
-    c.restore();
-  }
-
-  /** Flipped upside-down on its back with 4 paws up when shaken dizzy! */
-  private drawDizzyBackPose(c: CanvasRenderingContext2D): void {
-    const p = this.palette;
-    const wobble = Math.sin(this.elapsed * 14) * 0.1;
-    const pawCol = p.paw ?? (p.pattern === 'tuxedo' || p.pattern === 'siamese' ? p.secondary : p.body);
-
-    c.save();
-    c.translate(0, 8);
-    c.rotate(wobble);
-
-    // Tail sprawled out
-    c.strokeStyle = p.tailTip ?? p.body;
-    c.lineWidth = 5.2;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(-17, 5);
-    c.quadraticCurveTo(-28, 9, -34, 3);
-    c.stroke();
-
-    // Lying body
-    c.beginPath();
-    c.ellipse(0, 2, 20, 11.5, 0, 0, Math.PI * 2);
-    c.fillStyle = p.body;
-    c.fill();
-    c.save();
-    c.clip();
-    this.drawTorsoCoat(c, p, 'walk');
-    c.restore();
-
-    // 4 cute paws waving up in the air!
-    const pawsUp = [[-13, -10], [-5, -12], [5, -12], [13, -10]];
-    for (let i = 0; i < pawsUp.length; i++) {
-      const [px, py] = pawsUp[i];
-      const kick = Math.sin(this.elapsed * 16 + i * 1.4) * 2.5;
-      c.fillStyle = p.body;
-      c.beginPath();
-      c.roundRect(px - 2.8, py + kick, 5.6, 11, 2.8);
-      c.fill();
-      c.fillStyle = pawCol;
-      c.beginPath();
-      c.ellipse(px, py + kick, 3.6, 2.6, 0, 0, Math.PI * 2);
-      c.fill();
-    }
-
-    // Head tilted back with dizzy spiral eyes
-    c.save();
-    c.translate(15, -2);
-    c.rotate(0.45);
-    this.drawCatHead2D(c, p, 0, 0, true);
-    c.restore();
-
-    c.restore();
-  }
-
-  /** Cozy curled-up sleeping cat loaf */
-  private drawSleepPose(c: CanvasRenderingContext2D): void {
-    const p = this.palette;
-    const breath = Math.sin(this.elapsed * 1.9) * 0.035;
-
-    c.save();
-    c.translate(0, 10);
-    c.scale(1 + breath * 0.5, 1 - breath * 0.4);
-
-    // Curled body loaf
-    c.beginPath();
-    c.ellipse(-2, 0, 21, 13, 0, 0, Math.PI * 2);
-    c.fillStyle = p.body;
-    c.fill();
-    c.save();
-    c.clip();
-    this.drawTorsoCoat(c, p, 'walk');
-    const g = c.createLinearGradient(-20, -14, 20, 14);
-    g.addColorStop(0, 'rgba(255,255,255,0.16)');
-    g.addColorStop(0.55, 'rgba(255,255,255,0)');
-    g.addColorStop(1, 'rgba(0,0,0,0.16)');
-    c.fillStyle = g;
-    c.fillRect(-24, -16, 48, 32);
-    c.restore();
-
-    // Tail tucked snugly around front
-    c.strokeStyle = p.tailTip ?? (p.pattern === 'siamese' || p.pattern === 'calicoWhite' ? p.accent : p.body);
-    c.lineWidth = 5.2;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(-18, 5);
-    c.quadraticCurveTo(-8, 15, 7, 11);
-    c.stroke();
-
-    // Tucked head resting peacefully with closed eyes
-    c.save();
-    c.translate(10, -2);
-    c.rotate(0.12);
-    this.drawCatHead2D(c, p, 0, 0, false, true);
-    c.restore();
-
-    c.restore();
-  }
-
-  /** Expressive illustrated cat head with crisp pointed-soft ears, big round eyes, and coat markings */
-  private drawCatHead2D(
-    c: CanvasRenderingContext2D,
-    p: CatPalette,
-    lookX: number,
-    lookY: number,
-    isDizzy = false,
-    isSleeping = false
-  ): void {
-    const twitch = Math.sin(this.earTwitchPhase * Math.PI * 2) * 0.18;
-    const earLCol = p.pattern === 'siamese' || p.pattern === 'calico'
-      ? p.secondary
-      : p.pattern === 'calicoWhite'
-        ? (p.extra ?? p.secondary)
-        : p.body;
-    const earRCol = p.pattern === 'siamese'
-      ? p.secondary
-      : p.pattern === 'calico'
-        ? p.accent
-        : p.pattern === 'calicoWhite' || p.pattern === 'tortie'
-          ? p.secondary
-          : p.body;
-
-    // 1. Sleek pointed-yet-soft ears
-    const drawEar = (side: number, col: string, extraRot: number) => {
-      c.save();
-      c.translate(side * 10.5, -10);
-      c.rotate(side * 0.22 + extraRot);
-      c.beginPath();
-      c.moveTo(-6.5, 4);
-      c.quadraticCurveTo(-5.5, -9, -1.2, -13);
-      c.quadraticCurveTo(0, -14.5, 1.4, -13);
-      c.quadraticCurveTo(5.8, -8.5, 6.2, 4);
-      c.closePath();
-      c.fillStyle = col;
-      c.fill();
-
-      // Inner ear
-      c.beginPath();
-      c.moveTo(-3.2, 2);
-      c.quadraticCurveTo(-2.5, -5.5, 0, -9);
-      c.quadraticCurveTo(2.5, -5.5, 3.2, 2);
-      c.closePath();
-      c.fillStyle = p.innerEar;
-      c.globalAlpha = 0.85;
-      c.fill();
-      c.globalAlpha = 1;
-      c.restore();
-    };
-    drawEar(-1, earRCol, this.earTwitchSide < 0 ? twitch : 0);
-    drawEar(1, earLCol, this.earTwitchSide > 0 ? twitch : 0);
-
-    // 2. Soft rounded-cheek head silhouette
-    c.save();
-    c.beginPath();
-    c.moveTo(0, -15.5);
-    c.bezierCurveTo(11, -15.5, 17, -8, 16.5, 1);
-    c.bezierCurveTo(16, 9, 10, 13.5, 0, 13.5);
-    c.bezierCurveTo(-10, 13.5, -16, 9, -16.5, 1);
-    c.bezierCurveTo(-17, -8, -11, -15.5, 0, -15.5);
-    c.closePath();
-    c.fillStyle = p.body;
-    c.fill();
-
-    c.save();
-    c.clip();
-    this.drawHeadCoat(c, p);
-    // Soft 2.5D top-left studio rim highlight
-    const hGrad = c.createRadialGradient(-7, -9, 2, 0, 0, 20);
-    hGrad.addColorStop(0, 'rgba(255,255,255,0.18)');
-    hGrad.addColorStop(0.55, 'rgba(255,255,255,0)');
-    hGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
-    c.fillStyle = hGrad;
-    c.fillRect(-20, -18, 40, 36);
-    c.restore();
-    c.restore();
-
-    // 3. Big expressive eyes (Open / Blink-Sleep / Dizzy)
-    const showClosed = !isDizzy && (isSleeping || this.blinkPhase > 0.35);
-    const eyeY = 0.5 + lookY * 0.45;
-    const eyeSpacing = 6.6;
-
-    for (const [side, irisCol] of [[-1, p.eyeRight], [1, p.eyeLeft]] as Array<[number, string]>) {
-      const ex = side * eyeSpacing + lookX * 0.55;
-      if (isDizzy) {
-        // Swirling dizzy @ eyes
-        c.save();
-        c.translate(ex, eyeY);
-        c.rotate(this.elapsed * 9 * side);
-        c.strokeStyle = isDarkColor(p.body) ? '#ffd166' : '#1b1d24';
-        c.lineWidth = 1.7;
-        c.lineCap = 'round';
-        c.beginPath();
-        for (let t = 0; t < Math.PI * 3.2; t += 0.35) {
-          const r = 0.6 + t * 0.38;
-          const px = Math.cos(t) * r;
-          const py = Math.sin(t) * r;
-          if (t === 0) c.moveTo(px, py);
-          else c.lineTo(px, py);
-        }
-        c.stroke();
-        c.restore();
-      } else if (showClosed) {
-        c.save();
-        c.strokeStyle = isDarkColor(p.body) ? '#f7ba32' : '#1c1e26';
-        c.lineWidth = 2.0;
-        c.lineCap = 'round';
-        c.beginPath();
-        c.arc(ex, eyeY + 1, 3.6, Math.PI + 0.35, -0.35);
-        c.stroke();
-        c.restore();
-      } else {
-        // Glowing round iris + deep pupil + crisp white catchlights
-        c.save();
-        c.translate(ex, eyeY);
-        c.fillStyle = irisCol;
-        c.beginPath();
-        c.ellipse(0, 0, 4.3, 4.7, 0, 0, Math.PI * 2);
-        c.fill();
-
-        const px = Math.max(-1.1, Math.min(1.1, lookX * 0.25));
-        const py = Math.max(-1.0, Math.min(1.0, lookY * 0.25));
-        c.fillStyle = '#0e1016';
-        c.beginPath();
-        c.ellipse(px, py, 2.8, 3.4, 0, 0, Math.PI * 2);
-        c.fill();
-
-        // Crisp white specular dots
-        c.fillStyle = '#ffffff';
-        c.beginPath();
-        c.arc(px + 1.1, py - 1.5, 1.15, 0, Math.PI * 2);
-        c.fill();
-        c.beginPath();
-        c.arc(px - 1.0, py + 1.3, 0.55, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
-      }
-    }
-
-    // 4. Tiny cute nose & subtle ":3" mouth
-    const nx = lookX * 0.55;
-    const ny = 5.4 + lookY * 0.35;
-    c.fillStyle = p.nose;
-    c.beginPath();
-    c.ellipse(nx, ny, 2.0, 1.35, 0, 0, Math.PI * 2);
-    c.fill();
-
-    if (!isDarkColor(p.body) || p.pattern === 'tuxedo' || p.pattern === 'calicoWhite') {
-      c.strokeStyle = 'rgba(25, 25, 34, 0.65)';
-      c.lineWidth = 1.25;
-      c.lineCap = 'round';
-      c.beginPath();
-      c.arc(nx - 1.8, ny + 1.8, 1.8, 0.1, Math.PI - 0.1);
-      c.stroke();
-      c.beginPath();
-      c.arc(nx + 1.8, ny + 1.8, 1.8, 0.1, Math.PI - 0.1);
-      c.stroke();
-    }
-
-    // 5. Delicate whiskers
-    c.strokeStyle = isDarkColor(p.body) ? 'rgba(255,255,255,0.45)' : 'rgba(60,65,80,0.38)';
-    c.lineWidth = 0.9;
-    c.lineCap = 'round';
-    for (const side of [-1, 1]) {
-      for (const wy of [-1.2, 1.4]) {
-        c.beginPath();
-        c.moveTo(nx + side * 9, ny + wy);
-        c.lineTo(nx + side * 18, ny + wy * 1.8 - 0.6);
-        c.stroke();
-      }
-    }
-  }
-
-  private drawHeadCoat(c: CanvasRenderingContext2D, p: CatPalette): void {
-    if (p.pattern === 'calicoWhite') {
-      // Grey tabby patch on cat's left (+X), orange patch on right (-X), clean white blaze
-      c.fillStyle = p.extra ?? p.secondary;
-      c.beginPath();
-      c.ellipse(10.5, -7, 10, 9.5, 0.25, 0, Math.PI * 2);
-      c.fill();
-      // Subtle tabby stripes inside grey patch
-      c.strokeStyle = p.accent;
-      c.lineWidth = 1.5;
-      c.beginPath();
-      c.moveTo(5, -12); c.lineTo(14, -9);
-      c.moveTo(6, -7); c.lineTo(15, -5);
-      c.stroke();
-
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(-10.5, -7, 9.5, 9, -0.25, 0, Math.PI * 2);
-      c.fill();
-      // Faint ginger whisker pad blush
-      c.globalAlpha = 0.35;
-      c.beginPath();
-      c.ellipse(-4, 6.5, 3.5, 2.5, 0, 0, Math.PI * 2);
-      c.ellipse(4, 6.5, 3.5, 2.5, 0, 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
-    } else if (p.pattern === 'tortie') {
-      // Rich tortoiseshell mottling + forehead orange blaze + white chin
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(-7, -8, 8, 7, -0.3, 0, Math.PI * 2);
-      c.ellipse(8, 3, 6, 5, 0.2, 0, Math.PI * 2);
-      c.ellipse(-1, -10, 3.5, 6, -0.15, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = p.accent;
-      c.beginPath();
-      c.ellipse(9, -7, 5, 4.5, 0.3, 0, Math.PI * 2);
-      c.ellipse(-10, 4, 4.5, 4, 0, 0, Math.PI * 2);
-      c.fill();
-      // Crisp white chin
-      c.fillStyle = p.chin ?? '#f6f4f0';
-      c.beginPath();
-      c.ellipse(0, 12, 7.5, 4.2, 0, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'tabby') {
-      // Light cream muzzle + forehead M stripes + cheek eyeliner
-      c.fillStyle = p.accent;
-      c.globalAlpha = 0.72;
-      c.beginPath();
-      c.ellipse(0, 6.5, 8.5, 5.8, 0, 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
-
-      c.strokeStyle = p.secondary;
-      c.lineWidth = 1.7;
-      c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(0, -13); c.lineTo(0, -6.5);
-      c.moveTo(-4, -12.5); c.lineTo(-2.5, -7);
-      c.moveTo(4, -12.5); c.lineTo(2.5, -7);
-      c.moveTo(-14, 1); c.lineTo(-9, 2);
-      c.moveTo(14, 1); c.lineTo(9, 2);
-      c.stroke();
-    } else if (p.pattern === 'calico') {
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(9, -8, 9, 8.5, 0.2, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = p.accent;
-      c.beginPath();
-      c.ellipse(-9.5, -7, 8.5, 8, -0.2, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'tuxedo') {
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(0, 7.5, 10, 6.5, 0, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'siamese') {
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(0, 2, 10.5, 8.5, 0, 0, Math.PI * 2);
-      c.fill();
-    }
-  }
-
-  private drawTorsoCoat(c: CanvasRenderingContext2D, p: CatPalette, pose: 'sit' | 'walk'): void {
-    if (p.pattern === 'calicoWhite') {
-      c.fillStyle = p.accent;
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? -6 : 9, pose === 'walk' ? -4 : 3, 9.5, 7, 0.3, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? 2 : -9, pose === 'walk' ? -5 : 6, 7, 5.5, -0.2, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'tortie') {
-      const spots = [
-        [-8, -2, 6, 4.5, 0.2, p.secondary],
-        [7, 4, 6.5, 5, -0.3, p.secondary],
-        [-3, 9, 5.5, 4, 0.1, p.accent],
-        [9, -5, 4.5, 3.8, 0.4, p.accent],
-        [-11, 8, 5, 4, -0.2, p.secondary]
-      ] as const;
-      for (const [x, y, rx, ry, rot, col] of spots) {
-        c.fillStyle = col;
-        c.beginPath();
-        c.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
-        c.fill();
-      }
-      // White chest bib
-      c.fillStyle = p.chin ?? '#f6f4f0';
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? 13 : 0, pose === 'walk' ? 1 : -4, 5.5, 7, 0, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'tabby') {
-      c.fillStyle = p.accent;
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? 2 : 0, pose === 'walk' ? 8 : 5, 9, 9, 0, 0, Math.PI * 2);
-      c.fill();
-      c.strokeStyle = p.secondary;
-      c.lineWidth = 2.0;
-      c.lineCap = 'round';
-      for (const oz of [-6, 0, 6]) {
-        c.beginPath();
-        if (pose === 'walk') {
-          c.moveTo(oz, -10); c.quadraticCurveTo(oz - 2, -2, oz + 1, 3);
-        } else {
-          c.moveTo(-15, oz + 3); c.lineTo(-8, oz + 4);
-          c.moveTo(15, oz + 3); c.lineTo(8, oz + 4);
-        }
-        c.stroke();
-      }
-    } else if (p.pattern === 'calico') {
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(8, 2, 8.5, 7, 0.2, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = p.accent;
-      c.beginPath();
-      c.ellipse(-8, 7, 8, 6.5, -0.2, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'tuxedo') {
-      c.fillStyle = p.secondary;
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? 11 : 0, pose === 'walk' ? 2 : 4, 7.5, 11, 0, 0, Math.PI * 2);
-      c.fill();
-    } else if (p.pattern === 'siamese') {
-      c.fillStyle = p.accent;
-      c.globalAlpha = 0.35;
-      c.beginPath();
-      c.ellipse(pose === 'walk' ? -2 : 0, -2, 12, 7, 0, 0, Math.PI * 2);
-      c.fill();
-      c.globalAlpha = 1;
-    }
-  }
-
-  private drawCollar2D(c: CanvasRenderingContext2D, p: CatPalette, x: number, y: number, halfW: number): void {
-    c.save();
-    c.strokeStyle = p.collar;
-    c.lineWidth = 3.2;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(x - halfW, y - 1.5);
-    c.quadraticCurveTo(x, y + 4.5, x + halfW, y - 1.5);
-    c.stroke();
-
-    // Cute little bell
-    c.fillStyle = p.bell ?? '#ffd15c';
-    c.beginPath();
-    c.arc(x, y + 4.8, 3.2, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = 'rgba(255,255,255,0.55)';
-    c.beginPath();
-    c.arc(x - 1, y + 3.8, 1.0, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
-  }
-
-  private drawDizzyStars(ctx: CanvasRenderingContext2D, cx: number, cy: number, unit: number): void {
-    ctx.save();
-    for (let i = 0; i < 3; i++) {
-      const a = this.elapsed * 4.5 + (i * Math.PI * 2) / 3;
-      const sx = cx + Math.cos(a) * 22 * unit;
-      const sy = cy + Math.sin(a) * 6 * unit;
-      ctx.fillStyle = '#ffcf40';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5;
+  private drawDizzySparkles(ctx: CanvasRenderingContext2D, cx: number, cy: number, unit: number): void {
+    const drawFourPointStar = (x: number, y: number, r: number) => {
       ctx.beginPath();
-      ctx.arc(sx, sy, 3.5 * unit, 0, Math.PI * 2);
+      ctx.moveTo(x, y - r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.quadraticCurveTo(x, y, x, y + r);
+      ctx.quadraticCurveTo(x, y, x - r, y);
+      ctx.quadraticCurveTo(x, y, x, y - r);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    };
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const a = this.elapsed * 3.8 + (i * Math.PI * 2) / 3;
+      const sx = cx + Math.cos(a) * 28 * unit;
+      const sy = cy + Math.sin(a) * 10 * unit;
+      const pulse = 0.8 + 0.25 * Math.sin(this.elapsed * 8 + i * 2);
+      ctx.fillStyle = '#f6c23e';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      drawFourPointStar(sx, sy, 6.2 * unit * pulse);
     }
     ctx.restore();
   }
 
   private drawMeowBubble(ctx: CanvasRenderingContext2D, cx: number, cy: number, unit: number): void {
-    const t = Math.min(1, this.meowBubbleTimer / 0.25);
+    const t = Math.min(1, this.meowBubbleTimer / 0.22);
     ctx.save();
     ctx.globalAlpha = t;
     ctx.translate(cx, cy);
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#1d1f27';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#1c1e26';
+    ctx.lineWidth = 1.8 * Math.max(0.85, unit * 0.75);
+    const bw = 54 * unit;
+    const bh = 25 * unit;
     ctx.beginPath();
-    ctx.roundRect(-24 * unit, -13 * unit, 48 * unit, 22 * unit, 11 * unit);
+    ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#1d1f27';
-    ctx.font = `800 ${Math.round(10 * unit)}px "Segoe UI", system-ui, sans-serif`;
+
+    // Little tail pointing toward cat's mouth
+    ctx.beginPath();
+    ctx.moveTo(bw * 0.22, bh * 0.42);
+    ctx.lineTo(bw * 0.42, bh * 0.72);
+    ctx.lineTo(bw * 0.06, bh * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1c1e26';
+    ctx.font = `800 ${Math.max(10, Math.round(10.5 * unit))}px "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('MEOW!', 0, -2 * unit);
+    ctx.fillText('MEOW!', 0, 0);
     ctx.restore();
   }
 
@@ -1352,7 +836,7 @@ export class CatStickerEngine {
 
       ctx.save();
       if (p.kind === 'ring') {
-        ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - t) * 0.78})`;
+        ctx.strokeStyle = `rgba(240, 185, 61, ${(1 - t) * 0.75})`;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (8 + t * 24) * unit, 0, Math.PI * 2);
@@ -1360,51 +844,32 @@ export class CatStickerEngine {
       } else if (p.kind === 'sparkle') {
         p.vy += 140 * dt;
         ctx.globalAlpha = 1 - t;
-        ctx.fillStyle = p.color ?? '#ffd166';
+        ctx.fillStyle = p.color ?? '#f5b82e';
         ctx.beginPath();
         ctx.arc(p.x, p.y, 3.6 * (1 - t * 0.5) * unit, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === 'dust') {
         ctx.globalAlpha = (1 - t) * 0.7;
-        ctx.fillStyle = '#f1f4f9';
+        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(p.x, p.y, (4 + t * 7) * unit, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === 'heart') {
         ctx.globalAlpha = 1 - t * t;
-        ctx.font = `${Math.round(16 * unit)}px sans-serif`;
+        ctx.font = `${Math.max(13, Math.round(16 * unit))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText('💗', p.x, p.y);
       } else if (p.kind === 'zzz') {
         ctx.globalAlpha = Math.sin(t * Math.PI);
-        ctx.font = `800 ${Math.round((11 + t * 8) * unit)}px "Segoe UI", sans-serif`;
+        ctx.font = `800 ${Math.max(11, Math.round((11 + t * 8) * unit))}px "Segoe UI", sans-serif`;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 3;
         const zx = p.x + Math.sin(t * 5) * 4;
         ctx.strokeText('Z', zx, p.y);
-        ctx.fillStyle = '#6f9dff';
+        ctx.fillStyle = '#5a6376';
         ctx.fillText('Z', zx, p.y);
       }
       ctx.restore();
     }
   }
-}
-
-function isDarkColor(hex: string): boolean {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (r * 0.299 + g * 0.587 + b * 0.114) < 115;
-}
-
-function shadeHex(hex: string, delta: number): string {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-  const clamp = (v: number) => Math.max(0, Math.min(255, v));
-  const r = clamp(((n >> 16) & 255) + delta);
-  const g = clamp(((n >> 8) & 255) + delta);
-  const b = clamp((n & 255) + delta);
-  return `rgb(${r}, ${g}, ${b})`;
 }
