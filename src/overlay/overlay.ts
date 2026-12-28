@@ -1,4 +1,4 @@
-import { CatEngine3D } from '../cat/CatEngine3D';
+import { CatStickerEngine } from '../cat/CatStickerEngine';
 import { CatSettings, DEFAULT_SETTINGS, PointerEventPayload } from '../types';
 
 declare global {
@@ -21,7 +21,7 @@ async function bootstrap(): Promise<void> {
   const api = window.catCursorAPI;
 
   const initialSettings = api ? await api.getSettings() : { ...DEFAULT_SETTINGS };
-  const engine = new CatEngine3D({
+  const engine = new CatStickerEngine({
     canvas,
     previewMode: false,
     initialSettings

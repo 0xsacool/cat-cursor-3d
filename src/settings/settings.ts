@@ -1,13 +1,13 @@
 import { CAT_BREEDS, getBreedById } from '../cat/breeds';
-import { CatEngine3D } from '../cat/CatEngine3D';
-import { CatBreedId, CatSettings, DEFAULT_SETTINGS, FpsLimit } from '../types';
+import { CatStickerEngine } from '../cat/CatStickerEngine';
+import { CatBreedId, CatSettings, DEFAULT_SETTINGS, FpsLimit, PointerStyle } from '../types';
 
 async function bootstrapSettings(): Promise<void> {
   const api = window.catCursorAPI;
   let state: CatSettings = api ? await api.getSettings() : { ...DEFAULT_SETTINGS };
 
   const previewCanvas = document.getElementById('preview-canvas') as HTMLCanvasElement;
-  const previewEngine = new CatEngine3D({
+  const previewEngine = new CatStickerEngine({
     canvas: previewCanvas,
     previewMode: true,
     initialSettings: { ...state, visible: true }
@@ -31,7 +31,9 @@ async function bootstrapSettings(): Promise<void> {
   const breedPill = document.getElementById('preview-breed-pill')!;
   const btnToggleVisible = document.getElementById('btn-toggle-visible')!;
   const btnMeow = document.getElementById('btn-meow')!;
+  const btnScroll = document.getElementById('btn-scroll')!;
   const btnDizzy = document.getElementById('btn-dizzy')!;
+  const btnNap = document.getElementById('btn-nap')!;
   const btnCollar = document.getElementById('btn-collar')!;
 
   const colorBody = document.getElementById('color-body') as HTMLInputElement;
@@ -40,6 +42,7 @@ async function bootstrapSettings(): Promise<void> {
 
   const modeFollow = document.getElementById('mode-follow')!;
   const modeCursor = document.getElementById('mode-cursor')!;
+  const ptrButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.ptr-btn'));
 
   const rangeSize = document.getElementById('range-size') as HTMLInputElement;
   const valSize = document.getElementById('val-size')!;
@@ -105,7 +108,8 @@ async function bootstrapSettings(): Promise<void> {
       </span>
     `;
     btn.addEventListener('click', () => {
-      patch({ breed: item.id });
+      const autoCollar = item.id === 'mine-calico' || item.id === 'mine-black' || item.id === 'mine-tortie';
+      patch({ breed: item.id, ...(autoCollar ? { showCollar: true } : {}) });
       previewEngine.triggerMeowDemo();
     });
     container.appendChild(btn);
@@ -152,6 +156,10 @@ async function bootstrapSettings(): Promise<void> {
     modeFollow.classList.toggle('active', state.mode === 'follow');
     modeCursor.classList.toggle('active', state.mode === 'cursor');
 
+    for (const btn of ptrButtons) {
+      btn.classList.toggle('active', btn.dataset.ptr === state.pointerStyle);
+    }
+
     rangeSize.value = String(Math.round(state.size * 100));
     valSize.textContent = `${Math.round(state.size * 100)}%`;
 
@@ -179,9 +187,15 @@ async function bootstrapSettings(): Promise<void> {
     previewEngine.triggerMeowDemo();
     api?.triggerDemoAction('meow');
   });
+  btnScroll.addEventListener('click', () => {
+    previewEngine.triggerScrollDemo();
+  });
   btnDizzy.addEventListener('click', () => {
     previewEngine.triggerDizzy();
     api?.triggerDemoAction('dizzy');
+  });
+  btnNap.addEventListener('click', () => {
+    previewEngine.triggerSleepDemo();
   });
   btnCollar.addEventListener('click', () => patch({ showCollar: !state.showCollar }));
 
@@ -191,6 +205,9 @@ async function bootstrapSettings(): Promise<void> {
 
   modeFollow.addEventListener('click', () => patch({ mode: 'follow' }));
   modeCursor.addEventListener('click', () => patch({ mode: 'cursor' }));
+  for (const btn of ptrButtons) {
+    btn.addEventListener('click', () => patch({ pointerStyle: btn.dataset.ptr as PointerStyle }));
+  }
 
   rangeSize.addEventListener('input', () => patch({ size: Number(rangeSize.value) / 100 }));
   rangeSpeed.addEventListener('input', () => patch({ speed: Number(rangeSpeed.value) / 100 }));

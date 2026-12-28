@@ -122,11 +122,26 @@ html, body {
   height: 270px;
   border-radius: 12px;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 42%, #262c3f 0%, #141722 72%);
+  background: radial-gradient(circle at 50% 42%, #242938 0%, #141722 76%);
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+.preview-rug {
+  position: absolute;
+  left: 50%;
+  top: 63%;
+  width: 168px;
+  height: 62px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(245, 184, 58, 0.92) 0%, rgba(232, 165, 38, 0.88) 100%);
+  box-shadow: 0 10px 28px rgba(245, 184, 58, 0.22);
+  pointer-events: none;
+}
+
 #preview-canvas {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
@@ -433,7 +448,7 @@ input[type="range"] {
   gap: 6px;
 }
 
-.fps-btn {
+.fps-btn, .ptr-btn {
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--muted);
@@ -444,7 +459,7 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.fps-btn.active {
+.fps-btn.active, .ptr-btn.active {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: #fde68a;

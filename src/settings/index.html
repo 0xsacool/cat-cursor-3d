@@ -23,16 +23,19 @@
     </header>
 
     <main class="layout">
-      <!-- Live 3D Studio Preview -->
+      <!-- Live Sticker Studio Preview -->
       <section class="preview-card">
         <div class="preview-stage">
+          <div class="preview-rug"></div>
           <canvas id="preview-canvas"></canvas>
           <span id="preview-breed-pill" class="breed-pill">แมวดำ · Midnight</span>
         </div>
         <div class="preview-actions">
-          <button id="btn-meow" class="action-chip" type="button">🔊 ร้องเหมียว</button>
-          <button id="btn-dizzy" class="action-chip" type="button">💫 ลองมึนหัว</button>
-          <button id="btn-collar" class="action-chip" type="button">🔔 ปลอกคอ: เปิด</button>
+          <button id="btn-meow" class="action-chip" type="button">💬 เหมียว</button>
+          <button id="btn-scroll" class="action-chip" type="button">🌀 ม้วนตัว</button>
+          <button id="btn-dizzy" class="action-chip" type="button">💫 มึนหัว</button>
+          <button id="btn-nap" class="action-chip" type="button">💤 นอนหลับ</button>
+          <button id="btn-collar" class="action-chip" type="button">🔔 ปลอกคอ: ปิด</button>
         </div>
         <p class="shortcut-hint">
           คีย์ลัดทั่วเครื่อง: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> ซ่อน/แสดง ·
@@ -44,7 +47,7 @@
       <section class="controls-col">
         <div class="section-card">
           <div class="section-head">
-            <h2>เลือกสายพันธุ์แมว 3D</h2>
+            <h2>เลือกน้องแมว (2.5D Sticker)</h2>
             <span class="badge">แมวของฉัน 4 ตัว + 8 สายพันธุ์</span>
           </div>
           <div id="breed-grid" class="breed-grid"></div>
@@ -67,12 +70,21 @@
 
         <div class="section-card">
           <div class="section-head">
-            <h2>การเคลื่อนไหว &amp; ขนาด</h2>
+            <h2>การเคลื่อนไหว &amp; จุดชี้เมาส์</h2>
           </div>
 
           <div class="mode-row">
             <button id="mode-follow" class="seg-btn active" type="button">วิ่งตามข้างเมาส์ (ไม่บังคลิก)</button>
             <button id="mode-cursor" class="seg-btn" type="button">เกาะติดปลายเมาส์</button>
+          </div>
+
+          <div class="inline-row">
+            <span class="field-caption">สัญลักษณ์จุดคลิก (Pointer)</span>
+            <div class="fps-pills">
+              <button data-ptr="paw" class="ptr-btn" type="button">🐾 อุ้งเท้า</button>
+              <button data-ptr="dot" class="ptr-btn active" type="button">● จุดกลม</button>
+              <button data-ptr="none" class="ptr-btn" type="button">ซ่อน</button>
+            </div>
           </div>
 
           <div class="slider-group">

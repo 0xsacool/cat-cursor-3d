@@ -14,6 +14,7 @@ export type CatBreedId =
   | 'custom';
 
 export type CursorMode = 'follow' | 'cursor';
+export type PointerStyle = 'none' | 'dot' | 'paw';
 export type FpsLimit = 60 | 30 | 20;
 
 export type CatAnimState =
@@ -66,6 +67,7 @@ export interface CatSettings {
   speed: number;         // 0.5 to 2.0 (1.0 default)
   followDistance: number;// 36 to 110 px
   mode: CursorMode;
+  pointerStyle: PointerStyle;
   fpsLimit: FpsLimit;
   ecoSleep: boolean;     // Drop FPS while napping
   sleepAfterSec: number; // 4 to 20 seconds
@@ -80,11 +82,12 @@ export const DEFAULT_SETTINGS: CatSettings = {
   customBody: '#2b2d36',
   customAccent: '#f4a261',
   customEye: '#f5b82e',
-  showCollar: true,
+  showCollar: false,
   size: 1.0,
   speed: 1.0,
-  followDistance: 56,
+  followDistance: 52,
   mode: 'follow',
+  pointerStyle: 'dot',
   fpsLimit: 60,
   ecoSleep: true,
   sleepAfterSec: 7,
