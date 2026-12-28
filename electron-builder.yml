@@ -1,0 +1,28 @@
+appId: com.catcursor3d.app
+productName: Cat Cursor 3D
+copyright: Copyright © 2026 Cat Cursor 3D
+directories:
+  output: release
+files:
+  - dist-web/**/*
+  - electron/**/*
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${os}-${arch}-${target}.${ext}"
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Cat Cursor 3D
+portable:
+  artifactName: "${productName}-${version}-Portable.exe"

@@ -1,0 +1,102 @@
+export type CatBreedId =
+  | 'black'
+  | 'orange'
+  | 'calico'
+  | 'tuxedo'
+  | 'siamese'
+  | 'khaomanee'
+  | 'blue'
+  | 'sakura'
+  | 'mine-calico'
+  | 'mine-tabby'
+  | 'mine-black'
+  | 'mine-tortie'
+  | 'custom';
+
+export type CursorMode = 'follow' | 'cursor';
+export type FpsLimit = 60 | 30 | 20;
+
+export type CatAnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'skid'
+  | 'click'
+  | 'pounce'
+  | 'drag'
+  | 'scroll'
+  | 'dizzy'
+  | 'sleep';
+
+export interface CatPalette {
+  body: string;
+  secondary: string;
+  accent: string;
+  innerEar: string;
+  nose: string;
+  eyeLeft: string;
+  eyeRight: string;
+  collar: string;
+  pattern: 'solid' | 'tabby' | 'calico' | 'tuxedo' | 'siamese' | 'calicoWhite' | 'tortie';
+  /** Optional overrides used by personal "my cat" models */
+  paw?: string;      // Sock / mitten colour
+  bell?: string;     // Collar bell colour
+  tailTip?: string;  // Tail tip colour
+  chin?: string;     // Chin / bib colour
+  extra?: string;    // Third patch colour (e.g. grey tabby head patch)
+}
+
+export interface CatBreed {
+  id: CatBreedId;
+  name: string;
+  nameTh: string;
+  tagline: string;
+  palette: CatPalette;
+  group?: 'preset' | 'mine';
+  photo?: string;
+}
+
+export interface CatSettings {
+  breed: CatBreedId;
+  customBody: string;
+  customAccent: string;
+  customEye: string;
+  showCollar: boolean;
+  size: number;          // 0.6 to 1.8 (1.0 default)
+  speed: number;         // 0.5 to 2.0 (1.0 default)
+  followDistance: number;// 36 to 110 px
+  mode: CursorMode;
+  fpsLimit: FpsLimit;
+  ecoSleep: boolean;     // Drop FPS while napping
+  sleepAfterSec: number; // 4 to 20 seconds
+  soundEnabled: boolean;
+  soundVolume: number;   // 0 to 1
+  visible: boolean;
+  launchAtStartup: boolean;
+}
+
+export const DEFAULT_SETTINGS: CatSettings = {
+  breed: 'black',
+  customBody: '#2b2d36',
+  customAccent: '#f4a261',
+  customEye: '#f5b82e',
+  showCollar: true,
+  size: 1.0,
+  speed: 1.0,
+  followDistance: 56,
+  mode: 'follow',
+  fpsLimit: 60,
+  ecoSleep: true,
+  sleepAfterSec: 7,
+  soundEnabled: true,
+  soundVolume: 0.45,
+  visible: true,
+  launchAtStartup: false
+};
+
+export interface PointerEventPayload {
+  type: 'move' | 'down' | 'up' | 'rdown' | 'wheel';
+  x?: number;
+  y?: number;
+  delta?: number;
+}

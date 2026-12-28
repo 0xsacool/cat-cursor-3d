@@ -1,0 +1,84 @@
+import { CatEngine3D } from '../cat/CatEngine3D';
+import { CatSettings, DEFAULT_SETTINGS, PointerEventPayload } from '../types';
+
+declare global {
+  interface Window {
+    catCursorAPI?: {
+      getSettings: () => Promise<CatSettings>;
+      updateSettings: (partial: Partial<CatSettings>) => Promise<CatSettings>;
+      onSettingsChanged: (cb: (settings: CatSettings) => void) => () => void;
+      onPointerEvent: (cb: (ev: PointerEventPayload) => void) => () => void;
+      openSettings: () => void;
+      triggerDemoAction: (action: 'meow' | 'dizzy' | 'skid') => void;
+      onDemoAction: (cb: (action: 'meow' | 'dizzy' | 'skid') => void) => () => void;
+      quitApp: () => void;
+    };
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  const canvas = document.getElementById('cat-canvas') as HTMLCanvasElement;
+  const api = window.catCursorAPI;
+
+  const initialSettings = api ? await api.getSettings() : { ...DEFAULT_SETTINGS };
+  const engine = new CatEngine3D({
+    canvas,
+    previewMode: false,
+    initialSettings
+  });
+
+  const handleResize = () => {
+    engine.resize(window.innerWidth, window.innerHeight);
+  };
+  window.addEventListener('resize', handleResize);
+
+  if (api) {
+    // Running inside Windows Electron overlay — receive global OS cursor & click events
+    api.onSettingsChanged((next) => {
+      engine.applySettings(next);
+    });
+
+    api.onPointerEvent((ev) => {
+      if (ev.type === 'move' && typeof ev.x === 'number' && typeof ev.y === 'number') {
+        engine.onPointerMove(ev.x, ev.y);
+      } else if (ev.type === 'down') {
+        engine.onMouseDown(0);
+      } else if (ev.type === 'rdown') {
+        engine.onMouseDown(2);
+      } else if (ev.type === 'up') {
+        engine.onMouseUp();
+      } else if (ev.type === 'wheel') {
+        engine.onWheel(ev.delta ?? 120);
+      }
+    });
+
+    api.onDemoAction((action) => {
+      if (action === 'meow') engine.triggerMeowDemo();
+      if (action === 'dizzy') engine.triggerDizzy();
+      if (action === 'skid') engine.triggerSkid();
+    });
+  } else {
+    // Standalone browser dev/preview fallback
+    window.addEventListener('pointermove', (e) => {
+      engine.onPointerMove(e.clientX, e.clientY);
+    });
+    window.addEventListener('pointerdown', (e) => {
+      engine.onMouseDown(e.button);
+    });
+    window.addEventListener('pointerup', () => {
+      engine.onMouseUp();
+    });
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        engine.onWheel(e.deltaY);
+      },
+      { passive: true }
+    );
+  }
+
+  engine.start();
+}
+
+bootstrap();
