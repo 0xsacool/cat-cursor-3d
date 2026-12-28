@@ -16,13 +16,14 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: "${productName}-${version}-${os}-${arch}-${target}.${ext}"
+  artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
   signAndEditExecutable: false
 nsis:
+  artifactName: "${productName}-${version}-Setup-${arch}.${ext}"
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Cat Cursor 3D
 portable:
-  artifactName: "${productName}-${version}-Portable.exe"
+  artifactName: "${productName}-${version}-Portable.${ext}"
