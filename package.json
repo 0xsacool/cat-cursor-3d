@@ -9,8 +9,8 @@
     "build:web": "tsc --noEmit && vite build",
     "start": "npm run build:web && electron .",
     "dev": "vite build && electron .",
-    "build:win": "npm run build:web && electron-builder --win",
-    "build:win:portable": "npm run build:web && electron-builder --win portable",
+    "build:win": "npm run build:web && electron-builder --win --publish never",
+    "build:win:portable": "npm run build:web && electron-builder --win portable --publish never",
     "build:win:dir": "npm run build:web && electron-builder --win --dir"
   },
   "keywords": [
