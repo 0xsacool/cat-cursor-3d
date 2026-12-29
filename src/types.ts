@@ -103,3 +103,33 @@ export interface PointerEventPayload {
   y?: number;
   delta?: number;
 }
+
+export interface CatOverlayFxEvent {
+  kind: 'click' | 'heart' | 'dust' | 'zzz';
+  x: number;
+  y: number;
+  facing: number;
+}
+
+export interface CatOverlaySnapshot {
+  catX: number;
+  catY: number;
+  pointerX: number;
+  pointerY: number;
+  facing: number;
+  swatSide: number;
+  animState: CatAnimState;
+  walkCycle: number;
+  elapsed: number;
+  blinkOpen: boolean;
+  clickTimer: number;
+  pounceTimer: number;
+  scrollAngle: number;
+  dizzyTimer: number;
+  meowBubbleTimer: number;
+  sleepBlend: number;
+  soundEvent?: 'boop' | 'meow' | 'trill' | 'dizzy' | null;
+  purrActive: boolean;
+  fxEvents?: CatOverlayFxEvent[];
+}
+

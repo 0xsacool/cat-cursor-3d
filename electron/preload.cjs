@@ -20,5 +20,15 @@ contextBridge.exposeInMainWorld('catCursorAPI', {
     ipcRenderer.on('cat:demo-action', handler);
     return () => ipcRenderer.removeListener('cat:demo-action', handler);
   },
+  onOverlaySnapshot: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on('overlay:snapshot', handler);
+    return () => ipcRenderer.removeListener('overlay:snapshot', handler);
+  },
+  onOverlayClear: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('overlay:clear', handler);
+    return () => ipcRenderer.removeListener('overlay:clear', handler);
+  },
   quitApp: () => ipcRenderer.send('app:quit')
 });

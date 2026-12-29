@@ -12,6 +12,7 @@ const path = require('path');
 const fs = require('fs');
 const { createCatTrayPngBuffer } = require('./tray-icon.cjs');
 const { WindowsMouseHook } = require('./mouse-hook.cjs');
+const { GlobalCatSimulator } = require('./cat-sim.cjs');
 
 const DEFAULT_SETTINGS = {
   breed: 'black',
@@ -48,15 +49,18 @@ const BREED_MENU_ITEMS = [
   { id: 'sakura', label: 'แมวซากุระ (Sakura)' }
 ];
 
-let overlayWin = null;
+// Map<displayId, { id, bounds, win, ready, wasActive }>
+const overlayWindows = new Map();
 let settingsWin = null;
 let tray = null;
 let trayIconImage = null;
 let settings = { ...DEFAULT_SETTINGS };
-let overlayBounds = { x: 0, y: 0, width: 1920, height: 1080 };
-let pollTimer = null;
-let lastCursorX = -9999;
-let lastCursorY = -9999;
+let catSim = null;
+let tickTimer = null;
+let lastTickMs = Date.now();
+let lastCursorX = -99999;
+let lastCursorY = -99999;
+let sleepThrottleCounter = 0;
 const mouseHook = new WindowsMouseHook();
 
 // Enforce single instance on Windows
@@ -94,12 +98,17 @@ function saveSettings() {
 }
 
 function broadcastSettings() {
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    overlayWin.webContents.send('settings:changed', settings);
+  if (catSim) {
+    catSim.applySettings(settings);
+  }
+  for (const entry of overlayWindows.values()) {
+    const { win } = entry;
+    if (!win || win.isDestroyed()) continue;
+    win.webContents.send('settings:changed', settings);
     if (settings.visible) {
-      if (!overlayWin.isVisible()) overlayWin.showInactive();
+      if (entry.ready && !win.isVisible()) win.showInactive();
     } else {
-      if (overlayWin.isVisible()) overlayWin.hide();
+      if (win.isVisible()) win.hide();
     }
   }
   if (settingsWin && !settingsWin.isDestroyed()) {
@@ -108,45 +117,30 @@ function broadcastSettings() {
   rebuildTrayMenu();
 }
 
-function computeVirtualDesktopBounds() {
-  const displays = screen.getAllDisplays();
-  if (!displays.length) return { x: 0, y: 0, width: 1920, height: 1080 };
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (const d of displays) {
-    minX = Math.min(minX, d.bounds.x);
-    minY = Math.min(minY, d.bounds.y);
-    maxX = Math.max(maxX, d.bounds.x + d.bounds.width);
-    maxY = Math.max(maxY, d.bounds.y + d.bounds.height);
-  }
-
+function normalizeDisplayBounds(d) {
   return {
-    x: minX,
-    y: minY,
-    width: Math.max(100, maxX - minX),
-    height: Math.max(100, maxY - minY)
+    x: Math.round(d.bounds.x),
+    y: Math.round(d.bounds.y),
+    width: Math.max(100, Math.round(d.bounds.width)),
+    height: Math.max(100, Math.round(d.bounds.height))
   };
 }
 
-function syncOverlayBounds() {
-  overlayBounds = computeVirtualDesktopBounds();
-  if (overlayWin && !overlayWin.isDestroyed()) {
-    overlayWin.setBounds(overlayBounds);
-  }
-}
+function createOverlayWindowForDisplay(display) {
+  const bounds = normalizeDisplayBounds(display);
+  const entry = {
+    id: display.id,
+    bounds,
+    win: null,
+    ready: false,
+    wasActive: false
+  };
 
-function createOverlayWindow() {
-  overlayBounds = computeVirtualDesktopBounds();
-
-  overlayWin = new BrowserWindow({
-    x: overlayBounds.x,
-    y: overlayBounds.y,
-    width: overlayBounds.width,
-    height: overlayBounds.height,
+  const win = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -168,24 +162,68 @@ function createOverlayWindow() {
     }
   });
 
-  // Float above normal apps AND Windows taskbar cleanly
-  overlayWin.setAlwaysOnTop(true, 'screen-saver');
-  overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  // Completely click-through so user can click, drag, and game/design unobstructed
-  overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  entry.win = win;
+
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setIgnoreMouseEvents(true);
 
   const overlayHtml = path.join(__dirname, '..', 'dist-web', 'overlay', 'index.html');
-  overlayWin.loadFile(overlayHtml);
+  win.loadFile(overlayHtml);
 
-  overlayWin.once('ready-to-show', () => {
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    entry.ready = true;
+    // Re-apply bounds on the target monitor so Windows mixed-DPI scaling snaps cleanly
+    win.setBounds(entry.bounds);
     if (settings.visible) {
-      overlayWin.showInactive();
+      win.showInactive();
+      setTimeout(() => {
+        if (!win.isDestroyed()) {
+          win.setBounds(entry.bounds);
+        }
+      }, 60);
     }
   });
 
-  overlayWin.on('closed', () => {
-    overlayWin = null;
+  win.on('closed', () => {
+    if (overlayWindows.get(display.id)?.win === win) {
+      overlayWindows.delete(display.id);
+    }
   });
+
+  return entry;
+}
+
+function syncOverlayWindows() {
+  const displays = screen.getAllDisplays();
+  const activeIds = new Set(displays.map((d) => d.id));
+
+  // Remove windows for disconnected displays
+  for (const [id, entry] of overlayWindows.entries()) {
+    if (!activeIds.has(id)) {
+      if (entry.win && !entry.win.isDestroyed()) {
+        entry.win.close();
+      }
+      overlayWindows.delete(id);
+    }
+  }
+
+  // Create or update one dedicated transparent window per display
+  for (const d of displays) {
+    const bounds = normalizeDisplayBounds(d);
+    const existing = overlayWindows.get(d.id);
+    if (existing && existing.win && !existing.win.isDestroyed()) {
+      existing.bounds = bounds;
+      existing.win.setBounds(bounds);
+    } else {
+      overlayWindows.set(d.id, createOverlayWindowForDisplay(d));
+    }
+  }
+
+  if (catSim) {
+    catSim.setDisplays(displays);
+  }
 }
 
 function openSettingsWindow() {
@@ -281,26 +319,112 @@ function createTray() {
   rebuildTrayMenu();
 }
 
+function pickSoundHostId(catX, catY) {
+  let fallbackId = null;
+  for (const entry of overlayWindows.values()) {
+    if (!entry.ready || !entry.win || entry.win.isDestroyed()) continue;
+    if (fallbackId === null) fallbackId = entry.id;
+    const b = entry.bounds;
+    if (catX >= b.x && catX < b.x + b.width && catY >= b.y && catY < b.y + b.height) {
+      return entry.id;
+    }
+  }
+  return fallbackId;
+}
+
 function startCursorTracking() {
-  // High-precision global cursor polling using Electron's native Win32 API
-  pollTimer = setInterval(() => {
-    if (!overlayWin || overlayWin.isDestroyed() || !settings.visible) return;
+  catSim = new GlobalCatSimulator(settings, screen.getAllDisplays());
+  lastTickMs = Date.now();
+
+  // Global 60Hz loop: tracks cursor across ALL monitors & syncs per-display windows seamlessly
+  tickTimer = setInterval(() => {
+    if (!settings.visible || !catSim || overlayWindows.size === 0) return;
+
+    const now = Date.now();
+    const dt = Math.min(Math.max((now - lastTickMs) / 1000, 0.001), 0.05);
+    lastTickMs = now;
+
     const pt = screen.getCursorScreenPoint();
     if (pt.x !== lastCursorX || pt.y !== lastCursorY) {
       lastCursorX = pt.x;
       lastCursorY = pt.y;
-      overlayWin.webContents.send('pointer:event', {
-        type: 'move',
-        x: pt.x - overlayBounds.x,
-        y: pt.y - overlayBounds.y
-      });
+      catSim.onPointerMove(pt.x, pt.y);
+    }
+
+    const snap = catSim.step(dt);
+
+    // Eco sleep throttling (~20Hz) when deeply asleep and no transient fx/sound fired
+    const sleepingDeep = settings.ecoSleep && snap.animState === 'sleep' && snap.sleepBlend > 0.95;
+    if (sleepingDeep && !snap.soundEvent && !snap.fxEvents) {
+      sleepThrottleCounter = (sleepThrottleCounter + 1) % 3;
+      if (sleepThrottleCounter !== 0) return;
+    } else {
+      sleepThrottleCounter = 0;
+    }
+
+    const soundHostId = pickSoundHostId(snap.catX, snap.catY);
+    const margin = Math.max(150, 115 * settings.size);
+
+    for (const entry of overlayWindows.values()) {
+      const { id, bounds, win, ready } = entry;
+      if (!ready || !win || win.isDestroyed()) continue;
+
+      const catVisibleHere =
+        snap.catX >= bounds.x - margin &&
+        snap.catX <= bounds.x + bounds.width + margin &&
+        snap.catY >= bounds.y - margin &&
+        snap.catY <= bounds.y + bounds.height + margin;
+
+      const ptrVisibleHere =
+        settings.mode === 'follow' &&
+        settings.pointerStyle !== 'none' &&
+        snap.pointerX >= bounds.x - 24 &&
+        snap.pointerX <= bounds.x + bounds.width + 24 &&
+        snap.pointerY >= bounds.y - 24 &&
+        snap.pointerY <= bounds.y + bounds.height + 24;
+
+      if (catVisibleHere || ptrVisibleHere || id === soundHostId) {
+        const localFx = snap.fxEvents
+          ? snap.fxEvents.map((fx) => ({
+              kind: fx.kind,
+              x: fx.x - bounds.x,
+              y: fx.y - bounds.y,
+              facing: fx.facing
+            }))
+          : undefined;
+
+        win.webContents.send('overlay:snapshot', {
+          snapshot: {
+            ...snap,
+            catX: snap.catX - bounds.x,
+            catY: snap.catY - bounds.y,
+            pointerX: snap.pointerX - bounds.x,
+            pointerY: snap.pointerY - bounds.y,
+            fxEvents: localFx
+          },
+          playAudio: id === soundHostId,
+          renderVisual: catVisibleHere || ptrVisibleHere
+        });
+        entry.wasActive = catVisibleHere || ptrVisibleHere;
+      } else if (entry.wasActive) {
+        win.webContents.send('overlay:clear');
+        entry.wasActive = false;
+      }
     }
   }, 16);
 
-  // Global Windows click & scroll wheel events
+  // Global Windows click & scroll wheel events -> routed directly into GlobalCatSimulator
   mouseHook.on('event', (ev) => {
-    if (!overlayWin || overlayWin.isDestroyed() || !settings.visible) return;
-    overlayWin.webContents.send('pointer:event', ev);
+    if (!catSim || !settings.visible) return;
+    if (ev.type === 'down') {
+      catSim.onMouseDown(0);
+    } else if (ev.type === 'rdown') {
+      catSim.onMouseDown(2);
+    } else if (ev.type === 'up') {
+      catSim.onMouseUp();
+    } else if (ev.type === 'wheel') {
+      catSim.onWheel(ev.delta ?? 120);
+    }
   });
   mouseHook.start();
 }
@@ -327,8 +451,8 @@ function registerIpc() {
 
   ipcMain.on('window:open-settings', () => openSettingsWindow());
   ipcMain.on('cat:demo-action', (_event, action) => {
-    if (overlayWin && !overlayWin.isDestroyed()) {
-      overlayWin.webContents.send('cat:demo-action', action);
+    if (catSim) {
+      catSim.triggerDemo(action);
     }
   });
   ipcMain.on('app:quit', () => {
@@ -353,16 +477,16 @@ app.whenReady().then(() => {
   loadSettings();
   registerIpc();
   createTray();
-  createOverlayWindow();
+  syncOverlayWindows();
   startCursorTracking();
   registerShortcuts();
 
   // Open settings on first launch so user sees how to pick cat breed & controls
   openSettingsWindow();
 
-  screen.on('display-added', syncOverlayBounds);
-  screen.on('display-removed', syncOverlayBounds);
-  screen.on('display-metrics-changed', syncOverlayBounds);
+  screen.on('display-added', syncOverlayWindows);
+  screen.on('display-removed', syncOverlayWindows);
+  screen.on('display-metrics-changed', syncOverlayWindows);
 });
 
 app.on('window-all-closed', (e) => {
@@ -374,6 +498,6 @@ app.on('window-all-closed', (e) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
-  if (pollTimer) clearInterval(pollTimer);
+  if (tickTimer) clearInterval(tickTimer);
   mouseHook.stop();
 });

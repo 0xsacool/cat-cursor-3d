@@ -3,6 +3,12 @@ import { CatSettings, DEFAULT_SETTINGS, PointerEventPayload } from '../types';
 
 export type DemoActionType = 'walk' | 'click' | 'scroll' | 'dizzy' | 'sleep' | 'meow' | 'skid';
 
+export interface OverlaySnapshotPayload {
+  snapshot: import('../types').CatOverlaySnapshot;
+  playAudio: boolean;
+  renderVisual: boolean;
+}
+
 declare global {
   interface Window {
     catCursorAPI?: {
@@ -13,6 +19,8 @@ declare global {
       openSettings: () => void;
       triggerDemoAction: (action: DemoActionType) => void;
       onDemoAction: (cb: (action: DemoActionType) => void) => () => void;
+      onOverlaySnapshot?: (cb: (payload: OverlaySnapshotPayload) => void) => () => void;
+      onOverlayClear?: (cb: () => void) => () => void;
       quitApp: () => void;
     };
   }
@@ -39,29 +47,39 @@ async function bootstrap(): Promise<void> {
       engine.applySettings(next);
     });
 
-    api.onPointerEvent((ev) => {
-      if (ev.type === 'move' && typeof ev.x === 'number' && typeof ev.y === 'number') {
-        engine.onPointerMove(ev.x, ev.y);
-      } else if (ev.type === 'down') {
-        engine.onMouseDown(0);
-      } else if (ev.type === 'rdown') {
-        engine.onMouseDown(2);
-      } else if (ev.type === 'up') {
-        engine.onMouseUp();
-      } else if (ev.type === 'wheel') {
-        engine.onWheel(ev.delta ?? 120);
-      }
-    });
+    if (api.onOverlaySnapshot && api.onOverlayClear) {
+      engine.setExternalControl(true);
+      api.onOverlaySnapshot((payload) => {
+        engine.applyExternalSnapshot(payload);
+      });
+      api.onOverlayClear(() => {
+        engine.clearExternalFrame();
+      });
+    } else {
+      api.onPointerEvent((ev) => {
+        if (ev.type === 'move' && typeof ev.x === 'number' && typeof ev.y === 'number') {
+          engine.onPointerMove(ev.x, ev.y);
+        } else if (ev.type === 'down') {
+          engine.onMouseDown(0);
+        } else if (ev.type === 'rdown') {
+          engine.onMouseDown(2);
+        } else if (ev.type === 'up') {
+          engine.onMouseUp();
+        } else if (ev.type === 'wheel') {
+          engine.onWheel(ev.delta ?? 120);
+        }
+      });
 
-    api.onDemoAction((action) => {
-      if (action === 'walk') engine.triggerWalkDemo();
-      else if (action === 'click') engine.triggerClickDemo();
-      else if (action === 'scroll') engine.triggerScrollDemo();
-      else if (action === 'dizzy') engine.triggerDizzy();
-      else if (action === 'sleep') engine.triggerSleepDemo();
-      else if (action === 'meow') engine.triggerMeowDemo();
-      else if (action === 'skid') engine.triggerSkid();
-    });
+      api.onDemoAction((action) => {
+        if (action === 'walk') engine.triggerWalkDemo();
+        else if (action === 'click') engine.triggerClickDemo();
+        else if (action === 'scroll') engine.triggerScrollDemo();
+        else if (action === 'dizzy') engine.triggerDizzy();
+        else if (action === 'sleep') engine.triggerSleepDemo();
+        else if (action === 'meow') engine.triggerMeowDemo();
+        else if (action === 'skid') engine.triggerSkid();
+      });
+    }
   } else {
     window.addEventListener('pointermove', (e) => {
       engine.onPointerMove(e.clientX, e.clientY);

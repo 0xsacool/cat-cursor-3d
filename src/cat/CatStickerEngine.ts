@@ -1,5 +1,6 @@
 import {
   CatAnimState,
+  CatOverlaySnapshot,
   CatSettings,
   DEFAULT_SETTINGS
 } from '../types';
@@ -98,6 +99,11 @@ export class CatStickerEngine {
   private running = false;
   private disposed = false;
 
+  // Synchronized multi-monitor Electron overlay state
+  private externalControl = false;
+  private extRenderVisual = true;
+  private extPurrActive = false;
+
   constructor(options: CatStickerOptions) {
     this.canvas = options.canvas;
     this.ctx = this.canvas.getContext('2d')!;
@@ -147,6 +153,62 @@ export class CatStickerEngine {
         loadImage(WALK_ATLAS_URLS['tuxedo']).then((img) => {
           if (!this.disposed) this.tuxedoWalkTemplate = img;
         }).catch(() => {});
+      }
+    }
+  }
+
+  public setExternalControl(enabled: boolean): void {
+    this.externalControl = enabled;
+    if (enabled) {
+      this.extRenderVisual = false;
+      this.extPurrActive = false;
+    }
+  }
+
+  public clearExternalFrame(): void {
+    this.extRenderVisual = false;
+    this.extPurrActive = false;
+  }
+
+  public applyExternalSnapshot(payload: {
+    snapshot: CatOverlaySnapshot;
+    playAudio: boolean;
+    renderVisual: boolean;
+  }): void {
+    const s = payload.snapshot;
+    this.extRenderVisual = payload.renderVisual;
+    this.extPurrActive = payload.playAudio && s.purrActive;
+
+    this.catX = s.catX;
+    this.catY = s.catY;
+    this.pointerX = s.pointerX;
+    this.pointerY = s.pointerY;
+    this.facing = s.facing;
+    this.swatSide = s.swatSide;
+    this.animState = s.animState;
+    this.walkCycle = s.walkCycle;
+    this.elapsed = s.elapsed;
+    this.blinkDuration = s.blinkOpen ? 0 : 0.1;
+    this.clickTimer = s.clickTimer;
+    this.pounceTimer = s.pounceTimer;
+    this.scrollAngle = s.scrollAngle;
+    this.dizzyTimer = s.dizzyTimer;
+    this.meowBubbleTimer = s.meowBubbleTimer;
+    this.sleepBlend = s.sleepBlend;
+
+    if (payload.playAudio && s.soundEvent) {
+      if (s.soundEvent === 'boop') this.sound.playBoop();
+      else if (s.soundEvent === 'meow') this.sound.playMeow(true);
+      else if (s.soundEvent === 'trill') this.sound.playTrill();
+      else if (s.soundEvent === 'dizzy') this.sound.playDizzy();
+    }
+
+    if (payload.renderVisual && s.fxEvents) {
+      for (const ev of s.fxEvents) {
+        if (ev.kind === 'click') this.spawnClickFxAt(ev.x, ev.y);
+        else if (ev.kind === 'heart') this.spawnHeartFxAt(ev.x, ev.y - 48 * this.settings.size);
+        else if (ev.kind === 'dust') this.spawnDustFxAt(ev.x, ev.y, ev.facing);
+        else if (ev.kind === 'zzz') this.spawnZzzFxAt(ev.x + 12 * this.settings.size, ev.y - 14 * this.settings.size);
       }
     }
   }
@@ -354,6 +416,10 @@ export class CatStickerEngine {
   private spawnClickFx(): void {
     const x = this.previewMode ? this.catX - 38 : this.pointerX;
     const y = this.previewMode ? this.catY + 34 : this.pointerY;
+    this.spawnClickFxAt(x, y);
+  }
+
+  private spawnClickFxAt(x: number, y: number): void {
     this.particles.push({ x, y, vx: 0, vy: 0, life: 0, maxLife: 0.3, kind: 'ring' });
     const colors = ['#f5b82e', '#ff8fab', '#7cc7ff'];
     for (let i = 0; i < 4; i++) {
@@ -373,11 +439,15 @@ export class CatStickerEngine {
   }
 
   private spawnDustFx(): void {
+    this.spawnDustFxAt(this.catX, this.catY, this.facing);
+  }
+
+  private spawnDustFxAt(cx: number, cy: number, facing: number): void {
     for (let i = 0; i < 4; i++) {
       this.particles.push({
-        x: this.catX + (Math.random() - 0.5) * 28,
-        y: this.catY + 26 + (Math.random() - 0.5) * 8,
-        vx: -this.facing * (30 + Math.random() * 35),
+        x: cx + (Math.random() - 0.5) * 28,
+        y: cy + 26 + (Math.random() - 0.5) * 8,
+        vx: -facing * (30 + Math.random() * 35),
         vy: -18 - Math.random() * 20,
         life: 0,
         maxLife: 0.44,
@@ -387,9 +457,13 @@ export class CatStickerEngine {
   }
 
   private spawnHeartFx(): void {
+    this.spawnHeartFxAt(this.catX, this.catY - 48 * this.settings.size);
+  }
+
+  private spawnHeartFxAt(x: number, y: number): void {
     this.particles.push({
-      x: this.catX + (Math.random() - 0.5) * 16,
-      y: this.catY - 48 * this.settings.size,
+      x: x + (Math.random() - 0.5) * 16,
+      y,
       vx: (Math.random() - 0.5) * 20,
       vy: -42,
       life: 0,
@@ -399,9 +473,13 @@ export class CatStickerEngine {
   }
 
   private spawnZzzFx(): void {
+    this.spawnZzzFxAt(this.catX + 12 * this.settings.size, this.catY - 14 * this.settings.size);
+  }
+
+  private spawnZzzFxAt(x: number, y: number): void {
     this.particles.push({
-      x: this.catX + 12 * this.settings.size,
-      y: this.catY - 14 * this.settings.size,
+      x,
+      y,
       vx: 10,
       vy: -26,
       life: 0,
@@ -450,6 +528,10 @@ export class CatStickerEngine {
   }
 
   private step(dt: number): void {
+    if (this.externalControl) {
+      this.sound.tickPurr(dt, this.settings.visible && this.extPurrActive);
+      return;
+    }
     this.elapsed += dt;
 
     if (this.clickTimer > 0) this.clickTimer = Math.max(0, this.clickTimer - dt);
@@ -637,6 +719,12 @@ export class CatStickerEngine {
     const basePx = this.previewMode ? Math.min(this.width, this.height) * 0.62 : 96;
     const drawSize = basePx * (this.previewMode ? 1.0 : this.settings.size);
     const fxScale = drawSize / 96;
+
+    if (this.externalControl && !this.extRenderVisual) {
+      this.updateAndDrawParticles(ctx, dt, fxScale);
+      ctx.restore();
+      return;
+    }
 
     // 1. Draw pointer indicator (dot or paw print)
     if (this.settings.pointerStyle !== 'none') {
