@@ -13,7 +13,21 @@ import mineTabbyUrl from '../assets/sprites/mine-tabby.png';
 import mineBlackUrl from '../assets/sprites/mine-black.png';
 import mineTortieUrl from '../assets/sprites/mine-tortie.png';
 
+import blackWalkUrl from '../assets/sprites/walk/black.png';
+import orangeWalkUrl from '../assets/sprites/walk/orange.png';
+import calicoWalkUrl from '../assets/sprites/walk/calico.png';
+import tuxedoWalkUrl from '../assets/sprites/walk/tuxedo.png';
+import siameseWalkUrl from '../assets/sprites/walk/siamese.png';
+import khaomaneeWalkUrl from '../assets/sprites/walk/khaomanee.png';
+import blueWalkUrl from '../assets/sprites/walk/blue.png';
+import sakuraWalkUrl from '../assets/sprites/walk/sakura.png';
+import mineCalicoWalkUrl from '../assets/sprites/walk/mine-calico.png';
+import mineTabbyWalkUrl from '../assets/sprites/walk/mine-tabby.png';
+import mineBlackWalkUrl from '../assets/sprites/walk/mine-black.png';
+import mineTortieWalkUrl from '../assets/sprites/walk/mine-tortie.png';
+
 export const ATLAS_CELL_SIZE = 256;
+export const WALK_FRAME_COUNT = 4;
 
 /**
  * 8-cell Soft-Matte Vinyl sprite atlas indices (4 columns x 2 rows):
@@ -46,11 +60,30 @@ export const SPRITE_ATLAS_URLS: Record<Exclude<CatBreedId, 'custom'>, string> = 
   'mine-tortie': mineTortieUrl
 };
 
+/**
+ * Dedicated 4-frame alternating Soft-Matte Vinyl walk cycle sheets (1024x256, 4x1 cells, facing LEFT):
+ * Frame 0 = low wide stride A, 1 = high passing A, 2 = low wide stride B, 3 = high passing B (lifted paw)
+ */
+export const WALK_ATLAS_URLS: Record<Exclude<CatBreedId, 'custom'>, string> = {
+  'black': blackWalkUrl,
+  'orange': orangeWalkUrl,
+  'calico': calicoWalkUrl,
+  'tuxedo': tuxedoWalkUrl,
+  'siamese': siameseWalkUrl,
+  'khaomanee': khaomaneeWalkUrl,
+  'blue': blueWalkUrl,
+  'sakura': sakuraWalkUrl,
+  'mine-calico': mineCalicoWalkUrl,
+  'mine-tabby': mineTabbyWalkUrl,
+  'mine-black': mineBlackWalkUrl,
+  'mine-tortie': mineTortieWalkUrl
+};
+
 const imageCache = new Map<string, HTMLImageElement>();
 const loadPromises = new Map<string, Promise<HTMLImageElement>>();
 
 export function preloadAllAtlases(): Promise<HTMLImageElement[]> {
-  const urls = Object.values(SPRITE_ATLAS_URLS);
+  const urls = [...Object.values(SPRITE_ATLAS_URLS), ...Object.values(WALK_ATLAS_URLS)];
   return Promise.all(urls.map(loadImage));
 }
 
@@ -76,21 +109,28 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
   return p;
 }
 
-export function getAtlasUrlForSettings(settings: CatSettings): string {
+function resolveEffectiveBreed(settings: CatSettings): Exclude<CatBreedId, 'custom'> {
   if (settings.breed === 'black' && settings.showCollar) {
-    return SPRITE_ATLAS_URLS['mine-black'];
+    return 'mine-black';
   }
   if (settings.breed === 'mine-black' && !settings.showCollar) {
-    return SPRITE_ATLAS_URLS['black'];
+    return 'black';
   }
   if (settings.breed === 'custom') {
-    return SPRITE_ATLAS_URLS['tuxedo'];
+    return 'tuxedo';
   }
-  return SPRITE_ATLAS_URLS[settings.breed] ?? SPRITE_ATLAS_URLS['black'];
+  return settings.breed in SPRITE_ATLAS_URLS ? settings.breed : 'black';
 }
 
-let cachedCustomKey = '';
-let cachedCustomCanvas: HTMLCanvasElement | null = null;
+export function getAtlasUrlForSettings(settings: CatSettings): string {
+  return SPRITE_ATLAS_URLS[resolveEffectiveBreed(settings)];
+}
+
+export function getWalkAtlasUrlForSettings(settings: CatSettings): string {
+  return WALK_ATLAS_URLS[resolveEffectiveBreed(settings)];
+}
+
+const customTintCache = new Map<string, { key: string; canvas: HTMLCanvasElement }>();
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -99,7 +139,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /**
- * Generates and caches a custom-colored Soft-Matte Vinyl 8-pose atlas from the tuxedo template,
+ * Generates and caches a custom-colored Soft-Matte Vinyl atlas (main 4x2 or walk 4x1) from the tuxedo template,
  * preserving the crisp white sticker border, dark pupils, and soft 3D vinyl shading.
  */
 export function getCustomTintedAtlas(
@@ -108,14 +148,16 @@ export function getCustomTintedAtlas(
   accentHex: string,
   eyeHex: string
 ): HTMLCanvasElement {
-  const key = `${bodyHex}|${accentHex}|${eyeHex}`;
-  if (cachedCustomKey === key && cachedCustomCanvas) {
-    return cachedCustomCanvas;
-  }
-
   const w = tuxedoImg.naturalWidth || 1024;
   const h = tuxedoImg.naturalHeight || 512;
-  const canvas = cachedCustomCanvas ?? document.createElement('canvas');
+  const bucket = `${w}x${h}`;
+  const key = `${bucket}|${bodyHex}|${accentHex}|${eyeHex}`;
+  const cached = customTintCache.get(bucket);
+  if (cached && cached.key === key) {
+    return cached.canvas;
+  }
+
+  const canvas = cached?.canvas ?? document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
@@ -168,8 +210,8 @@ export function getCustomTintedAtlas(
     const g = d[i + 1];
     const b = d[i + 2];
 
-    // Golden eye ring
-    if (r - b > 45 && g - b > 18 && g > 85 && r > 120) {
+    // Golden eye ring (require g >= r * 0.56 to avoid tinting warm inner ears)
+    if (r - b > 38 && g - b > 14 && g > 75 && r > 110 && g >= r * 0.56) {
       const k = Math.min(1.2, (r * 0.4 + g * 0.5 + b * 0.1) / 210);
       d[i] = Math.min(255, Math.round(er * k));
       d[i + 1] = Math.min(255, Math.round(eg * k));
@@ -212,7 +254,6 @@ export function getCustomTintedAtlas(
   }
 
   ctx.putImageData(imgData, 0, 0);
-  cachedCustomKey = key;
-  cachedCustomCanvas = canvas;
+  customTintCache.set(bucket, { key, canvas });
   return canvas;
 }

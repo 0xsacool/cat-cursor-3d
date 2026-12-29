@@ -8,8 +8,11 @@ import {
   AtlasPose,
   getAtlasUrlForSettings,
   getCustomTintedAtlas,
+  getWalkAtlasUrlForSettings,
   loadImage,
-  SPRITE_ATLAS_URLS
+  SPRITE_ATLAS_URLS,
+  WALK_ATLAS_URLS,
+  WALK_FRAME_COUNT
 } from './spriteAtlases';
 import { CatSoundEngine } from './sound';
 
@@ -44,6 +47,8 @@ export class CatStickerEngine {
 
   private activeAtlas: HTMLImageElement | null = null;
   private tuxedoTemplate: HTMLImageElement | null = null;
+  private activeWalkAtlas: HTMLImageElement | null = null;
+  private tuxedoWalkTemplate: HTMLImageElement | null = null;
 
   private width = window.innerWidth;
   private height = window.innerHeight;
@@ -63,6 +68,7 @@ export class CatStickerEngine {
   private pointerX = 0;
   private pointerY = 0;
   private animState: CatAnimState = 'idle';
+  private lastAnimState: CatAnimState = 'idle';
 
   // Timers
   private elapsed = 0;
@@ -124,10 +130,24 @@ export class CatStickerEngine {
       }
     }).catch(() => {});
 
-    if (this.settings.breed === 'custom' && !this.tuxedoTemplate) {
-      loadImage(SPRITE_ATLAS_URLS['tuxedo']).then((img) => {
-        if (!this.disposed) this.tuxedoTemplate = img;
-      }).catch(() => {});
+    const walkUrl = getWalkAtlasUrlForSettings(this.settings);
+    loadImage(walkUrl).then((img) => {
+      if (!this.disposed && getWalkAtlasUrlForSettings(this.settings) === walkUrl) {
+        this.activeWalkAtlas = img;
+      }
+    }).catch(() => {});
+
+    if (this.settings.breed === 'custom') {
+      if (!this.tuxedoTemplate) {
+        loadImage(SPRITE_ATLAS_URLS['tuxedo']).then((img) => {
+          if (!this.disposed) this.tuxedoTemplate = img;
+        }).catch(() => {});
+      }
+      if (!this.tuxedoWalkTemplate) {
+        loadImage(WALK_ATLAS_URLS['tuxedo']).then((img) => {
+          if (!this.disposed) this.tuxedoWalkTemplate = img;
+        }).catch(() => {});
+      }
     }
   }
 
@@ -256,7 +276,8 @@ export class CatStickerEngine {
     this.dizzyTimer = 0;
     this.scrollTimer = 0;
     this.clickTimer = 0;
-    this.walkDemoTimer = 1.6;
+    this.walkDemoTimer = 2.2;
+    this.walkCycle = 0;
     this.facing = -1;
   }
 
@@ -509,9 +530,19 @@ export class CatStickerEngine {
       else this.animState = 'idle';
     }
 
-    if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
-      this.walkCycle += dt * (this.animState === 'run' ? 14 : 9.5);
+    const isWalkLike = this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag';
+    const wasWalkLike = this.lastAnimState === 'walk' || this.lastAnimState === 'run' || this.lastAnimState === 'drag';
+    if (isWalkLike && !wasWalkLike) {
+      this.walkCycle = 0;
     }
+    if (isWalkLike) {
+      const speedNow = Math.hypot(this.velX, this.velY);
+      const walkFps = this.previewMode
+        ? 8.5
+        : Math.max(6.5, Math.min(15.5, 6.2 + speedNow / 70));
+      this.walkCycle += dt * walkFps;
+    }
+    this.lastAnimState = this.animState;
 
     const isSleep = this.animState === 'sleep';
     this.sleepBlend += ((isSleep ? 1 : 0) - this.sleepBlend) * Math.min(1, dt * 3.4);
@@ -553,6 +584,20 @@ export class CatStickerEngine {
     return this.activeAtlas;
   }
 
+  private getWalkAtlasSource(): CanvasImageSource | null {
+    if (this.settings.breed === 'custom') {
+      const base = this.tuxedoWalkTemplate ?? this.activeWalkAtlas;
+      if (!base) return null;
+      return getCustomTintedAtlas(
+        base,
+        this.settings.customBody,
+        this.settings.customAccent,
+        this.settings.customEye
+      );
+    }
+    return this.activeWalkAtlas;
+  }
+
   private pickPose(): AtlasPose {
     switch (this.animState) {
       case 'dizzy':
@@ -567,7 +612,7 @@ export class CatStickerEngine {
       case 'run':
       case 'drag':
       case 'skid':
-        return Math.sin(this.walkCycle) >= 0 ? AtlasPose.WalkA : AtlasPose.WalkB;
+        return Math.floor(this.walkCycle) % 2 === 0 ? AtlasPose.WalkA : AtlasPose.WalkB;
       case 'pounce':
         return this.pounceTimer > 0.25 ? AtlasPose.Click : AtlasPose.Sit;
       case 'idle':
@@ -606,13 +651,31 @@ export class CatStickerEngine {
       }
     }
 
-    const atlas = this.getAtlasSource();
-    if (atlas) {
-      const pose = this.pickPose();
-      const sx = (pose % 4) * ATLAS_CELL_SIZE;
-      const sy = Math.floor(pose / 4) * ATLAS_CELL_SIZE;
+    const wantsWalkSheet =
+      this.animState === 'walk' ||
+      this.animState === 'run' ||
+      this.animState === 'drag' ||
+      this.animState === 'skid';
+    const walkSource = wantsWalkSheet ? this.getWalkAtlasSource() : null;
+    const drawSource = walkSource ?? this.getAtlasSource();
 
-      // Secondary squash, bounce & rotation for silky 2.5D life
+    if (drawSource) {
+      let sx = 0;
+      let sy = 0;
+      if (walkSource) {
+        const frameIdx =
+          this.animState === 'skid'
+            ? 0
+            : Math.floor(this.walkCycle) % WALK_FRAME_COUNT;
+        sx = frameIdx * ATLAS_CELL_SIZE;
+        sy = 0;
+      } else {
+        const pose = this.pickPose();
+        sx = (pose % 4) * ATLAS_CELL_SIZE;
+        sy = Math.floor(pose / 4) * ATLAS_CELL_SIZE;
+      }
+
+      // Secondary squash, bounce & rotation (subtle when using real 4-frame walk cycle art)
       let hopY = 0;
       let rot = 0;
       let scaleX = 1;
@@ -620,15 +683,17 @@ export class CatStickerEngine {
       let flipX = 1;
 
       if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
-        const bounce = Math.abs(Math.sin(this.walkCycle));
-        hopY = -bounce * (this.animState === 'run' ? 9 : 4.5) * fxScale;
-        rot = Math.sin(this.walkCycle * 2) * 0.045;
-        scaleX = 1 + (0.5 - bounce) * 0.04;
-        scaleY = 1 - (0.5 - bounce) * 0.04;
-        // Walk cells in atlas face LEFT (-1); flip when moving RIGHT (+1)
+        const phase = (this.walkCycle / WALK_FRAME_COUNT) * Math.PI * 2;
+        const passingPeak = this.animState === 'run' ? Math.abs(Math.sin(phase)) : 0;
+        hopY = -passingPeak * 3.2 * fxScale;
+        rot = Math.sin(phase) * (this.animState === 'run' ? 0.028 : 0.014);
+        const stretch = (this.animState === 'run' ? 0.018 : 0.008) * Math.cos(phase * 2);
+        scaleX = 1 + stretch;
+        scaleY = 1 - stretch;
+        // Walk cells face LEFT (-1); flip horizontally when moving RIGHT (+1)
         flipX = this.facing === 1 ? -1 : 1;
       } else if (this.animState === 'skid') {
-        rot = this.facing * -0.14;
+        rot = this.facing * -0.11;
         flipX = this.facing === 1 ? -1 : 1;
       } else if (this.animState === 'pounce') {
         const arc = Math.sin((1 - this.pounceTimer / 0.5) * Math.PI);
@@ -684,7 +749,7 @@ export class CatStickerEngine {
         ctx.translate(this.catX, this.catY + drawSize * 0.06);
         ctx.rotate(rot);
         ctx.scale(flipX * scaleX, scaleY);
-        ctx.drawImage(atlas, sx, sy, ATLAS_CELL_SIZE, ATLAS_CELL_SIZE, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+        ctx.drawImage(drawSource, sx, sy, ATLAS_CELL_SIZE, ATLAS_CELL_SIZE, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
       } else {
         // Pivot near feet baseline so breathing & bounces stay grounded
         const footY = this.catY + hopY + drawSize * 0.44;
@@ -692,7 +757,7 @@ export class CatStickerEngine {
         ctx.rotate(rot);
         ctx.scale(flipX * scaleX, scaleY);
         ctx.drawImage(
-          atlas,
+          drawSource,
           sx,
           sy,
           ATLAS_CELL_SIZE,
