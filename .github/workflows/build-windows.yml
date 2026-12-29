@@ -3,7 +3,11 @@ name: Build Windows Installer & Portable EXE
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -31,3 +35,28 @@ jobs:
           path: |
             release/*.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/*.exe --clobber
+          else
+            printf '%s\n' \
+              "## Cat Cursor 3D ${TAG} (Soft-Matte Vinyl Edition)" \
+              "" \
+              "น้องแมวสไตล์สติกเกอร์ **Soft-Matte Vinyl** วิ่งตามเมาส์บนหน้าจอ Windows ของคุณ ครบทั้ง 12 สายพันธุ์ (รวมแมวจากรูปถ่ายจริง 4 ตัว + ปรับสีเองได้) พร้อมท่าเดิน 8 เฟรมสับขาสมจริง" \
+              "" \
+              "### ไฟล์สำหรับดาวน์โหลด" \
+              "- **\`Cat Cursor 3D-${VER}-Portable.exe\`** — ดับเบิลคลิกเปิดเล่นได้เลย **ไม่ต้องติดตั้ง**" \
+              "- **\`Cat Cursor 3D-${VER}-Setup-x64.exe\`** — ตัวติดตั้งลงเครื่อง Windows (มี Shortcut และตั้งเปิดพร้อม Windows ได้)" \
+              "" \
+              "> หาก Windows SmartScreen แจ้งเตือนตอนเปิดครั้งแรก ให้กด **More info (ข้อมูลเพิ่มเติม)** → **Run anyway (เรียกใช้ต่อไป)** ได้เลยครับ" \
+              > release_notes.md
+            gh release create "$TAG" release/*.exe --title "Cat Cursor 3D $TAG" --notes-file release_notes.md
+          fi
