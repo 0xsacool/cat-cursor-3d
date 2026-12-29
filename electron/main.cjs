@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS = {
   size: 1.0,
   speed: 1.0,
   followDistance: 52,
+  seamJump: true,
   mode: 'follow',
   pointerStyle: 'dot',
   fpsLimit: 60,
@@ -363,7 +364,7 @@ function startCursorTracking() {
     }
 
     const soundHostId = pickSoundHostId(snap.catX, snap.catY);
-    const margin = Math.max(150, 115 * settings.size);
+    const margin = Math.max(180, 140 * settings.size);
 
     for (const entry of overlayWindows.values()) {
       const { id, bounds, win, ready } = entry;

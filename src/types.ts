@@ -22,6 +22,7 @@ export type CatAnimState =
   | 'walk'
   | 'run'
   | 'skid'
+  | 'jump'
   | 'click'
   | 'pounce'
   | 'drag'
@@ -65,7 +66,8 @@ export interface CatSettings {
   showCollar: boolean;
   size: number;          // 0.6 to 1.8 (1.0 default)
   speed: number;         // 0.5 to 2.0 (1.0 default)
-  followDistance: number;// 36 to 110 px
+  followDistance: number;// 36 to 300 px
+  seamJump: boolean;     // Jump across monitor borders in follow mode
   mode: CursorMode;
   pointerStyle: PointerStyle;
   fpsLimit: FpsLimit;
@@ -86,6 +88,7 @@ export const DEFAULT_SETTINGS: CatSettings = {
   size: 1.0,
   speed: 1.0,
   followDistance: 52,
+  seamJump: true,
   mode: 'follow',
   pointerStyle: 'dot',
   fpsLimit: 60,
@@ -124,6 +127,9 @@ export interface CatOverlaySnapshot {
   blinkOpen: boolean;
   clickTimer: number;
   pounceTimer: number;
+  jumpProgress?: number;
+  jumpArcHeight?: number;
+  landSquashTimer?: number;
   scrollAngle: number;
   dizzyTimer: number;
   meowBubbleTimer: number;

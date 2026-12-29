@@ -42,6 +42,11 @@ class GlobalCatSimulator {
     this.shakeHistory = [];
     this.lastShakeDir = 0;
 
+    // Multi-monitor seam jump state (Option 1 physics arc)
+    this.jumpState = null;
+    this.jumpCooldown = 0;
+    this.landSquashTimer = 0;
+
     this.pendingSound = null;
     this.pendingFx = [];
     this.initializedPos = false;
@@ -80,6 +85,28 @@ class GlobalCatSimulator {
 
   applySettings(next) {
     this.settings = { ...this.settings, ...next };
+  }
+
+  findDisplayAt(x, y) {
+    const displays = this.displays;
+    if (!displays.length) return null;
+    for (const d of displays) {
+      if (x >= d.x && x < d.x + d.width && y >= d.y && y < d.y + d.height) {
+        return d;
+      }
+    }
+    let best = displays[0];
+    let bestDistSq = Infinity;
+    for (const d of displays) {
+      const px = Math.max(d.x, Math.min(d.x + d.width - 1, x));
+      const py = Math.max(d.y, Math.min(d.y + d.height - 1, y));
+      const dSq = (x - px) * (x - px) + (y - py) * (y - py);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = d;
+      }
+    }
+    return best;
   }
 
   /**
@@ -316,9 +343,137 @@ class GlobalCatSimulator {
     this.pendingSound = 'trill';
   }
 
+  checkSeamJumpTrigger(desiredVx, desiredVy, stopRadius) {
+    if (
+      this.displays.length < 2 ||
+      this.settings.mode !== 'follow' ||
+      this.settings.seamJump === false ||
+      this.jumpState ||
+      this.jumpCooldown > 0 ||
+      this.dizzyTimer > 0 ||
+      this.pounceTimer > 0 ||
+      this.clickTimer > 0 ||
+      this.walkDemoTimer > 0
+    ) {
+      return false;
+    }
+
+    const catDisp = this.findDisplayAt(this.catX, this.catY);
+    const ptrDisp = this.findDisplayAt(this.targetX, this.targetY);
+    if (!catDisp || !ptrDisp || catDisp.id === ptrDisp.id) return false;
+
+    const distToPtr = Math.hypot(this.targetX - this.catX, this.targetY - this.catY);
+    if (distToPtr <= stopRadius + 16) return false;
+
+    const size = this.settings.size || 1;
+    const outerPad = 36 * size;
+    const seamTol = 16;
+    const hysteresisPx = 44;
+    const band = outerPad + 48;
+
+    const clampTargetY = (y) =>
+      Math.max(ptrDisp.y + outerPad, Math.min(ptrDisp.y + ptrDisp.height - outerPad, y));
+    const clampTargetX = (x) =>
+      Math.max(ptrDisp.x + outerPad, Math.min(ptrDisp.x + ptrDisp.width - outerPad, x));
+
+    const yOverlap =
+      Math.max(catDisp.y, ptrDisp.y) <=
+      Math.min(catDisp.y + catDisp.height, ptrDisp.y + ptrDisp.height) + band;
+    const xOverlap =
+      Math.max(catDisp.x, ptrDisp.x) <=
+      Math.min(catDisp.x + catDisp.width, ptrDisp.x + ptrDisp.width) + band;
+
+    // 1. Horizontal neighbors (Left <-> Right)
+    if (yOverlap && Math.abs(ptrDisp.x - (catDisp.x + catDisp.width)) <= seamTol) {
+      const seamFromX = catDisp.x + catDisp.width;
+      const seamToX = ptrDisp.x;
+      const ptrPastSeam = this.targetX - seamToX;
+      const distToSeam = seamFromX - this.catX;
+      if (ptrPastSeam >= hysteresisPx && distToSeam <= 58 * size && distToSeam >= -8 * size && (desiredVx > 15 || this.velX > 15)) {
+        this.facing = 1;
+        const endX = clampTargetX(seamToX + Math.max(46, 58 * size));
+        const endY = clampTargetY(this.catY + (this.targetY - this.catY) * 0.28);
+        this.startSeamJump(endX, endY, 54, 0.48);
+        return true;
+      }
+    }
+
+    if (yOverlap && Math.abs((ptrDisp.x + ptrDisp.width) - catDisp.x) <= seamTol) {
+      const seamFromX = catDisp.x;
+      const seamToX = ptrDisp.x + ptrDisp.width;
+      const ptrPastSeam = seamToX - this.targetX;
+      const distToSeam = this.catX - seamFromX;
+      if (ptrPastSeam >= hysteresisPx && distToSeam <= 58 * size && distToSeam >= -8 * size && (desiredVx < -15 || this.velX < -15)) {
+        this.facing = -1;
+        const endX = clampTargetX(seamToX - Math.max(46, 58 * size));
+        const endY = clampTargetY(this.catY + (this.targetY - this.catY) * 0.28);
+        this.startSeamJump(endX, endY, 54, 0.48);
+        return true;
+      }
+    }
+
+    // 2. Vertical neighbors (Top <-> Bottom)
+    if (xOverlap && Math.abs(ptrDisp.y - (catDisp.y + catDisp.height)) <= seamTol) {
+      const seamFromY = catDisp.y + catDisp.height;
+      const seamToY = ptrDisp.y;
+      const ptrPastSeam = this.targetY - seamToY;
+      const distToSeam = seamFromY - this.catY;
+      if (ptrPastSeam >= hysteresisPx && distToSeam <= 52 * size && distToSeam >= -8 * size && (desiredVy > 15 || this.velY > 15)) {
+        if (Math.abs(this.targetX - this.catX) > 10) {
+          this.facing = this.targetX >= this.catX ? 1 : -1;
+        }
+        const nudgeX = Math.max(-85 * size, Math.min(85 * size, (this.targetX - this.catX) * 0.35));
+        const endX = clampTargetX(this.catX + nudgeX);
+        const endY = clampTargetY(seamToY + Math.max(46, 56 * size));
+        this.startSeamJump(endX, endY, 38, 0.46);
+        return true;
+      }
+    }
+
+    if (xOverlap && Math.abs((ptrDisp.y + ptrDisp.height) - catDisp.y) <= seamTol) {
+      const seamFromY = catDisp.y;
+      const seamToY = ptrDisp.y + ptrDisp.height;
+      const ptrPastSeam = seamToY - this.targetY;
+      const distToSeam = this.catY - seamFromY;
+      if (ptrPastSeam >= hysteresisPx && distToSeam <= 52 * size && distToSeam >= -8 * size && (desiredVy < -15 || this.velY < -15)) {
+        if (Math.abs(this.targetX - this.catX) > 10) {
+          this.facing = this.targetX >= this.catX ? 1 : -1;
+        }
+        const nudgeX = Math.max(-85 * size, Math.min(85 * size, (this.targetX - this.catX) * 0.35));
+        const endX = clampTargetX(this.catX + nudgeX);
+        const endY = clampTargetY(seamToY - Math.max(46, 56 * size));
+        this.startSeamJump(endX, endY, 48, 0.48);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  startSeamJump(endX, endY, arcHeight, duration) {
+    this.idleTimer = 0;
+    this.skidTimer = 0;
+    this.scrollTimer = 0;
+    this.jumpState = {
+      startX: this.catX,
+      startY: this.catY,
+      endX,
+      endY,
+      arcHeight: arcHeight || 54,
+      duration: duration || 0.48,
+      timer: 0,
+      takeoffFxSpawned: true,
+      landFxSpawned: false
+    };
+    this.pendingSound = 'trill';
+    this.pendingFx.push({ kind: 'dust', x: this.catX, y: this.catY, facing: this.facing });
+  }
+
   step(dt) {
     this.elapsed += dt;
 
+    if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    if (this.landSquashTimer > 0) this.landSquashTimer = Math.max(0, this.landSquashTimer - dt);
     if (this.clickTimer > 0) this.clickTimer = Math.max(0, this.clickTimer - dt);
     if (this.pounceTimer > 0) this.pounceTimer = Math.max(0, this.pounceTimer - dt);
     if (this.skidTimer > 0) this.skidTimer = Math.max(0, this.skidTimer - dt);
@@ -332,49 +487,100 @@ class GlobalCatSimulator {
     if (this.dizzyTimer > 0) this.dizzyTimer = Math.max(0, this.dizzyTimer - dt);
     if (this.meowBubbleTimer > 0) this.meowBubbleTimer = Math.max(0, this.meowBubbleTimer - dt);
 
-    this.idleTimer += dt;
-    const dx = this.targetX - this.catX;
-    const dy = this.targetY - this.catY;
-    const dist = Math.hypot(dx, dy);
-    const stopRadius = this.settings.mode === 'follow' ? this.settings.followDistance * this.settings.size : 4;
-    const speedMult = this.settings.speed;
+    let jumpProgress = 0;
+    let jumpArcHeight = 52;
+    let speedNow = 0;
 
-    let desiredVx = 0;
-    let desiredVy = 0;
-    if (this.dizzyTimer <= 0 && dist > stopRadius) {
-      const pull = Math.min(dist - stopRadius, 460);
-      const speed =
-        this.settings.mode === 'cursor'
-          ? Math.min(1800, pull * 15 * speedMult)
-          : Math.min(920 * speedMult, (110 + pull * 4.4) * speedMult);
-      desiredVx = (dx / dist) * speed;
-      desiredVy = (dy / dist) * speed;
-    }
+    if (this.jumpState && this.dizzyTimer <= 0 && this.pounceTimer <= 0) {
+      this.idleTimer = 0;
+      const js = this.jumpState;
+      js.timer += dt;
+      const p = Math.min(1, js.timer / js.duration);
+      jumpProgress = p;
+      jumpArcHeight = js.arcHeight;
 
-    const prevSpeed = Math.hypot(this.velX, this.velY);
-    const smoothing = this.settings.mode === 'cursor' ? 22 : 10.5;
-    this.velX += (desiredVx - this.velX) * Math.min(1, dt * smoothing);
-    this.velY += (desiredVy - this.velY) * Math.min(1, dt * smoothing);
+      if (p < 0.15) {
+        this.catX = js.startX;
+        this.catY = js.startY;
+      } else if (p < 0.86) {
+        const airU = (p - 0.15) / 0.71;
+        const easeU = 1 - Math.pow(1 - airU, 1.45);
+        this.catX = js.startX + (js.endX - js.startX) * easeU;
+        this.catY = js.startY + (js.endY - js.startY) * easeU;
+      } else {
+        this.catX = js.endX;
+        this.catY = js.endY;
+        if (!js.landFxSpawned) {
+          js.landFxSpawned = true;
+          this.pendingFx.push({ kind: 'dust', x: this.catX, y: this.catY, facing: this.facing });
+        }
+      }
 
-    const speedNow = Math.hypot(this.velX, this.velY);
-    if (prevSpeed > 460 && desiredVx === 0 && desiredVy === 0 && this.skidTimer <= 0) {
-      this.triggerSkid();
-    }
+      if (p >= 1) {
+        this.jumpState = null;
+        this.jumpCooldown = 1.5;
+        this.landSquashTimer = 0.14;
+        this.velX = 0;
+        this.velY = 0;
+        jumpProgress = 0;
+      }
+    } else {
+      if (this.dizzyTimer > 0 || this.pounceTimer > 0) {
+        this.jumpState = null;
+      }
 
-    const nextPos = this.clampToDisplays(
-      this.catX + this.velX * dt,
-      this.catY + this.velY * dt,
-      36 * this.settings.size
-    );
-    this.catX = nextPos.x;
-    this.catY = nextPos.y;
+      this.idleTimer += dt;
+      const dx = this.targetX - this.catX;
+      const dy = this.targetY - this.catY;
+      const dist = Math.hypot(dx, dy);
+      const stopRadius = this.settings.mode === 'follow' ? this.settings.followDistance * this.settings.size : 4;
+      const speedMult = this.settings.speed;
 
-    if (Math.abs(this.velX) > 18) {
-      this.facing = this.velX >= 0 ? 1 : -1;
+      let desiredVx = 0;
+      let desiredVy = 0;
+      if (this.dizzyTimer <= 0 && dist > stopRadius) {
+        const pull = Math.min(dist - stopRadius, 460);
+        const speed =
+          this.settings.mode === 'cursor'
+            ? Math.min(1800, pull * 15 * speedMult)
+            : Math.min(920 * speedMult, (110 + pull * 4.4) * speedMult);
+        desiredVx = (dx / dist) * speed;
+        desiredVy = (dy / dist) * speed;
+      }
+
+      if (!this.checkSeamJumpTrigger(desiredVx, desiredVy, stopRadius)) {
+        const prevSpeed = Math.hypot(this.velX, this.velY);
+        const smoothing = this.settings.mode === 'cursor' ? 22 : 10.5;
+        this.velX += (desiredVx - this.velX) * Math.min(1, dt * smoothing);
+        this.velY += (desiredVy - this.velY) * Math.min(1, dt * smoothing);
+
+        speedNow = Math.hypot(this.velX, this.velY);
+        if (prevSpeed > 460 && desiredVx === 0 && desiredVy === 0 && this.skidTimer <= 0) {
+          this.triggerSkid();
+        }
+
+        const nextPos = this.clampToDisplays(
+          this.catX + this.velX * dt,
+          this.catY + this.velY * dt,
+          36 * this.settings.size
+        );
+        this.catX = nextPos.x;
+        this.catY = nextPos.y;
+
+        if (Math.abs(this.velX) > 18) {
+          this.facing = this.velX >= 0 ? 1 : -1;
+        }
+
+        this.checkSeamJumpTrigger(desiredVx, desiredVy, stopRadius);
+      } else {
+        jumpProgress = 0.001;
+        jumpArcHeight = this.jumpState.arcHeight;
+      }
     }
 
     if (this.dizzyTimer > 0) this.animState = 'dizzy';
     else if (this.pounceTimer > 0) this.animState = 'pounce';
+    else if (this.jumpState) this.animState = 'jump';
     else if (this.clickTimer > 0) this.animState = 'click';
     else if (this.skidTimer > 0) this.animState = 'skid';
     else if (this.scrollTimer > 0) this.animState = 'scroll';
@@ -433,6 +639,9 @@ class GlobalCatSimulator {
       blinkOpen: this.blinkDuration <= 0,
       clickTimer: this.clickTimer,
       pounceTimer: this.pounceTimer,
+      jumpProgress,
+      jumpArcHeight,
+      landSquashTimer: this.landSquashTimer,
       scrollAngle: this.scrollAngle,
       dizzyTimer: this.dizzyTimer,
       meowBubbleTimer: this.meowBubbleTimer,

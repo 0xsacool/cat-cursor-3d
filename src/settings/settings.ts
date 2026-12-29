@@ -129,6 +129,7 @@ async function bootstrapSettings(): Promise<void> {
   const valSpeed = document.getElementById('val-speed')!;
   const rangeDist = document.getElementById('range-dist') as HTMLInputElement;
   const valDist = document.getElementById('val-dist')!;
+  const chkSeamJump = document.getElementById('chk-seam-jump') as HTMLInputElement;
   const chkCollar = document.getElementById('chk-collar') as HTMLInputElement;
 
   const chkSound = document.getElementById('chk-sound') as HTMLInputElement;
@@ -257,6 +258,7 @@ async function bootstrapSettings(): Promise<void> {
     rangeDist.value = String(Math.round(state.followDistance));
     valDist.textContent = `${Math.round(state.followDistance)} px`;
 
+    chkSeamJump.checked = state.seamJump ?? true;
     chkCollar.checked = state.showCollar;
 
     chkSound.checked = state.soundEnabled;
@@ -288,6 +290,7 @@ async function bootstrapSettings(): Promise<void> {
   rangeSize.addEventListener('input', () => patch({ size: Number(rangeSize.value) / 100 }));
   rangeSpeed.addEventListener('input', () => patch({ speed: Number(rangeSpeed.value) / 100 }));
   rangeDist.addEventListener('input', () => patch({ followDistance: Number(rangeDist.value) }));
+  chkSeamJump.addEventListener('change', () => patch({ seamJump: chkSeamJump.checked }));
   chkCollar.addEventListener('change', () => patch({ showCollar: chkCollar.checked }));
 
   chkSound.addEventListener('change', () => patch({ soundEnabled: chkSound.checked }));

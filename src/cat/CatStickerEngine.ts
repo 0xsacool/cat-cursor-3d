@@ -92,6 +92,9 @@ export class CatStickerEngine {
   private lastClickTime = 0;
   private shakeHistory: ShakeSample[] = [];
   private lastShakeDir = 0;
+  private jumpProgress = 0;
+  private jumpArcHeight = 52;
+  private landSquashTimer = 0;
 
   private particles: Particle[] = [];
   private rafId = 0;
@@ -191,6 +194,9 @@ export class CatStickerEngine {
     this.blinkDuration = s.blinkOpen ? 0 : 0.1;
     this.clickTimer = s.clickTimer;
     this.pounceTimer = s.pounceTimer;
+    this.jumpProgress = s.jumpProgress ?? 0;
+    this.jumpArcHeight = s.jumpArcHeight ?? 52;
+    this.landSquashTimer = s.landSquashTimer ?? 0;
     this.scrollAngle = s.scrollAngle;
     this.dizzyTimer = s.dizzyTimer;
     this.meowBubbleTimer = s.meowBubbleTimer;
@@ -443,10 +449,11 @@ export class CatStickerEngine {
   }
 
   private spawnDustFxAt(cx: number, cy: number, facing: number): void {
+    const size = this.settings.size || 1;
     for (let i = 0; i < 4; i++) {
       this.particles.push({
-        x: cx + (Math.random() - 0.5) * 28,
-        y: cy + 26 + (Math.random() - 0.5) * 8,
+        x: cx + (Math.random() - 0.5) * 28 * size,
+        y: cy + 32 * size + (Math.random() - 0.5) * 8,
         vx: -facing * (30 + Math.random() * 35),
         vy: -18 - Math.random() * 20,
         life: 0,
@@ -536,6 +543,7 @@ export class CatStickerEngine {
 
     if (this.clickTimer > 0) this.clickTimer = Math.max(0, this.clickTimer - dt);
     if (this.pounceTimer > 0) this.pounceTimer = Math.max(0, this.pounceTimer - dt);
+    if (this.landSquashTimer > 0) this.landSquashTimer = Math.max(0, this.landSquashTimer - dt);
     if (this.skidTimer > 0) this.skidTimer = Math.max(0, this.skidTimer - dt);
     if (this.walkDemoTimer > 0) this.walkDemoTimer = Math.max(0, this.walkDemoTimer - dt);
     if (this.scrollTimer > 0) {
@@ -691,6 +699,7 @@ export class CatStickerEngine {
       case 'sleep':
         return AtlasPose.Sleep;
       case 'click':
+      case 'jump':
         return AtlasPose.Click;
       case 'walk':
       case 'run':
@@ -741,11 +750,13 @@ export class CatStickerEngine {
       }
     }
 
+    const isJumpAir = this.animState === 'jump' && this.jumpProgress >= 0.15 && this.jumpProgress < 0.86;
     const wantsWalkSheet =
       this.animState === 'walk' ||
       this.animState === 'run' ||
       this.animState === 'drag' ||
-      this.animState === 'skid';
+      this.animState === 'skid' ||
+      isJumpAir;
     const walkSource = wantsWalkSheet ? this.getWalkAtlasSource() : null;
     const drawSource = walkSource ?? this.getAtlasSource();
 
@@ -754,7 +765,7 @@ export class CatStickerEngine {
       let sy = 0;
       if (walkSource) {
         const frameIdx =
-          this.animState === 'skid'
+          this.animState === 'skid' || isJumpAir
             ? 0
             : Math.floor(this.walkCycle) % WALK_FRAME_COUNT;
         sx = frameIdx * ATLAS_CELL_SIZE;
@@ -779,6 +790,28 @@ export class CatStickerEngine {
         rot = this.animState === 'run' ? Math.sin(phase) * 0.015 : 0;
         // Walk cells face LEFT (-1); flip horizontally when moving RIGHT (+1)
         flipX = this.facing === 1 ? -1 : 1;
+      } else if (this.animState === 'jump') {
+        const p = Math.max(0, Math.min(1, this.jumpProgress));
+        flipX = this.facing === 1 ? -1 : 1;
+        if (p < 0.15) {
+          const c = Math.sin((p / 0.15) * Math.PI * 0.5);
+          scaleX = 1 + 0.13 * c;
+          scaleY = 1 - 0.15 * c;
+          hopY = 3 * c * fxScale;
+        } else if (p < 0.86) {
+          const airU = (p - 0.15) / 0.71;
+          const arcVal = Math.sin(airU * Math.PI);
+          hopY = -arcVal * this.jumpArcHeight * fxScale;
+          rot = -this.facing * 0.28 * Math.cos(airU * Math.PI);
+          scaleX = 1 + 0.08 * arcVal;
+          scaleY = 1 - 0.05 * arcVal;
+        } else {
+          const lU = (p - 0.86) / 0.14;
+          const sq = Math.sin(lU * Math.PI);
+          scaleX = 1 + 0.14 * sq;
+          scaleY = 1 - 0.14 * sq;
+          hopY = 2 * sq * fxScale;
+        }
       } else if (this.animState === 'skid') {
         rot = this.facing * -0.10;
         flipX = this.facing === 1 ? -1 : 1;
@@ -812,13 +845,21 @@ export class CatStickerEngine {
         }
       }
 
+      if (this.animState !== 'jump' && this.landSquashTimer > 0) {
+        const u = Math.min(1, this.landSquashTimer / 0.14);
+        const sq = Math.sin(u * Math.PI);
+        scaleX *= 1 + 0.07 * sq;
+        scaleY *= 1 - 0.07 * sq;
+      }
+
       // Soft ground contact shadow (skip duplicate dark shadow on preview golden rug)
       if (!this.previewMode) {
         ctx.save();
         const shY = this.catY + drawSize * 0.42;
-        const shScale = Math.max(0.65, 1 + hopY / (65 * fxScale));
+        const shScale = Math.max(0.42, 1 + hopY / (72 * fxScale));
+        const shAlpha = Math.max(0.11, 0.26 + hopY / (190 * fxScale));
         const grad = ctx.createRadialGradient(this.catX, shY, 2, this.catX, shY, drawSize * 0.34 * shScale);
-        grad.addColorStop(0, 'rgba(15, 18, 28, 0.25)');
+        grad.addColorStop(0, `rgba(15, 18, 28, ${shAlpha.toFixed(3)})`);
         grad.addColorStop(1, 'rgba(15, 18, 28, 0)');
         ctx.fillStyle = grad;
         ctx.beginPath();
