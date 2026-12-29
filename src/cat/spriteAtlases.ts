@@ -27,7 +27,7 @@ import mineBlackWalkUrl from '../assets/sprites/walk/mine-black.png';
 import mineTortieWalkUrl from '../assets/sprites/walk/mine-tortie.png';
 
 export const ATLAS_CELL_SIZE = 256;
-export const WALK_FRAME_COUNT = 4;
+export const WALK_FRAME_COUNT = 8;
 
 /**
  * 8-cell Soft-Matte Vinyl sprite atlas indices (4 columns x 2 rows):
@@ -61,8 +61,7 @@ export const SPRITE_ATLAS_URLS: Record<Exclude<CatBreedId, 'custom'>, string> = 
 };
 
 /**
- * Dedicated 4-frame alternating Soft-Matte Vinyl walk cycle sheets (1024x256, 4x1 cells, facing LEFT):
- * Frame 0 = low wide stride A, 1 = high passing A, 2 = low wide stride B, 3 = high passing B (lifted paw)
+ * Dedicated 8-frame smooth 4-beat Soft-Matte Vinyl walk cycle sheets (2048x256, 8x1 cells, facing LEFT).
  */
 export const WALK_ATLAS_URLS: Record<Exclude<CatBreedId, 'custom'>, string> = {
   'black': blackWalkUrl,
@@ -139,18 +138,19 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /**
- * Generates and caches a custom-colored Soft-Matte Vinyl atlas (main 4x2 or walk 4x1) from the tuxedo template,
+ * Generates and caches a custom-colored Soft-Matte Vinyl atlas (main 4x2 or walk 8x1) from the tuxedo template,
  * preserving the crisp white sticker border, dark pupils, and soft 3D vinyl shading.
  */
 export function getCustomTintedAtlas(
   tuxedoImg: HTMLImageElement,
   bodyHex: string,
   accentHex: string,
-  eyeHex: string
+  eyeHex: string,
+  cacheTag: 'main' | 'walk' = 'main'
 ): HTMLCanvasElement {
   const w = tuxedoImg.naturalWidth || 1024;
   const h = tuxedoImg.naturalHeight || 512;
-  const bucket = `${w}x${h}`;
+  const bucket = `${cacheTag}|${w}x${h}`;
   const key = `${bucket}|${bodyHex}|${accentHex}|${eyeHex}`;
   const cached = customTintCache.get(bucket);
   if (cached && cached.key === key) {

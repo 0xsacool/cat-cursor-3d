@@ -538,8 +538,8 @@ export class CatStickerEngine {
     if (isWalkLike) {
       const speedNow = Math.hypot(this.velX, this.velY);
       const walkFps = this.previewMode
-        ? 8.5
-        : Math.max(6.5, Math.min(15.5, 6.2 + speedNow / 70));
+        ? 11.5
+        : Math.max(9.5, Math.min(20.0, 9.0 + speedNow / 52));
       this.walkCycle += dt * walkFps;
     }
     this.lastAnimState = this.animState;
@@ -578,7 +578,8 @@ export class CatStickerEngine {
         base,
         this.settings.customBody,
         this.settings.customAccent,
-        this.settings.customEye
+        this.settings.customEye,
+        'main'
       );
     }
     return this.activeAtlas;
@@ -592,7 +593,8 @@ export class CatStickerEngine {
         base,
         this.settings.customBody,
         this.settings.customAccent,
-        this.settings.customEye
+        this.settings.customEye,
+        'walk'
       );
     }
     return this.activeWalkAtlas;
@@ -675,7 +677,7 @@ export class CatStickerEngine {
         sy = Math.floor(pose / 4) * ATLAS_CELL_SIZE;
       }
 
-      // Secondary squash, bounce & rotation (subtle when using real 4-frame walk cycle art)
+      // Subtle sprint lean only (8-frame art already contains smooth body bob & tail wave)
       let hopY = 0;
       let rot = 0;
       let scaleX = 1;
@@ -685,15 +687,12 @@ export class CatStickerEngine {
       if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
         const phase = (this.walkCycle / WALK_FRAME_COUNT) * Math.PI * 2;
         const passingPeak = this.animState === 'run' ? Math.abs(Math.sin(phase)) : 0;
-        hopY = -passingPeak * 3.2 * fxScale;
-        rot = Math.sin(phase) * (this.animState === 'run' ? 0.028 : 0.014);
-        const stretch = (this.animState === 'run' ? 0.018 : 0.008) * Math.cos(phase * 2);
-        scaleX = 1 + stretch;
-        scaleY = 1 - stretch;
+        hopY = -passingPeak * 1.4 * fxScale;
+        rot = this.animState === 'run' ? Math.sin(phase) * 0.015 : 0;
         // Walk cells face LEFT (-1); flip horizontally when moving RIGHT (+1)
         flipX = this.facing === 1 ? -1 : 1;
       } else if (this.animState === 'skid') {
-        rot = this.facing * -0.11;
+        rot = this.facing * -0.10;
         flipX = this.facing === 1 ? -1 : 1;
       } else if (this.animState === 'pounce') {
         const arc = Math.sin((1 - this.pounceTimer / 0.5) * Math.PI);
