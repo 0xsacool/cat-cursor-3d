@@ -1,7 +1,7 @@
 {
   "name": "cat-cursor-3d",
   "productName": "Cat Cursor 3D",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Adorable minimalist 3D cat companion that follows your mouse cursor across your Windows desktop",
   "main": "electron/main.cjs",
   "scripts": {

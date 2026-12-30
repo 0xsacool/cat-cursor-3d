@@ -1,8 +1,9 @@
 import { CAT_BREEDS, getBreedById } from '../cat/breeds';
 import { CatStickerEngine } from '../cat/CatStickerEngine';
+import { CAT_HOME_LIST, drawHomeBack, drawHomeFront, getHomeMeta } from '../cat/homeRenderer';
 import { getAtlasUrlForSettings, preloadAllAtlases, SPRITE_ATLAS_URLS } from '../cat/spriteAtlases';
 import { DemoActionType } from '../overlay/overlay';
-import { CatBreedId, CatSettings, DEFAULT_SETTINGS, FpsLimit, PointerStyle } from '../types';
+import { CatBreedId, CatHomeStyle, CatSettings, DEFAULT_SETTINGS, FpsLimit, PointerStyle } from '../types';
 
 function poseBackgroundPosition(poseIdx: number): string {
   const col = poseIdx % 4;
@@ -17,6 +18,7 @@ async function bootstrapSettings(): Promise<void> {
 
   const api = window.catCursorAPI;
   let state: CatSettings = api ? await api.getSettings() : { ...DEFAULT_SETTINGS };
+  let isParkedInHome = api?.getHomeState ? await api.getHomeState() : false;
 
   const previewCanvas = document.getElementById('preview-canvas') as HTMLCanvasElement;
   const previewEngine = new CatStickerEngine({
@@ -51,11 +53,12 @@ async function bootstrapSettings(): Promise<void> {
   const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-pill'));
   const tabPanes: Record<string, HTMLElement> = {
     pets: document.getElementById('tab-pets')!,
+    home: document.getElementById('tab-home')!,
     cursor: document.getElementById('tab-cursor')!,
     general: document.getElementById('tab-general')!
   };
 
-  const switchTab = (tabName: 'pets' | 'cursor' | 'general') => {
+  const switchTab = (tabName: 'pets' | 'home' | 'cursor' | 'general') => {
     for (const btn of tabButtons) {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     }
@@ -64,7 +67,7 @@ async function bootstrapSettings(): Promise<void> {
     }
   };
   for (const btn of tabButtons) {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab as 'pets' | 'cursor' | 'general'));
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab as 'pets' | 'home' | 'cursor' | 'general'));
   }
 
   document.getElementById('top-btn-pets')!.addEventListener('click', () => switchTab('pets'));
@@ -123,6 +126,12 @@ async function bootstrapSettings(): Promise<void> {
   const modeCursor = document.getElementById('mode-cursor')!;
   const ptrButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.ptr-card'));
 
+  const chkShowHome = document.getElementById('chk-show-home') as HTMLInputElement;
+  const homeStyleGrid = document.getElementById('home-style-grid')!;
+  const btnParkHome = document.getElementById('btn-park-home') as HTMLButtonElement;
+  const btnResetHome = document.getElementById('btn-reset-home') as HTMLButtonElement;
+  const lblHomeStatus = document.getElementById('lbl-home-status')!;
+
   const rangeSize = document.getElementById('range-size') as HTMLInputElement;
   const valSize = document.getElementById('val-size')!;
   const rangeSpeed = document.getElementById('range-speed') as HTMLInputElement;
@@ -138,6 +147,42 @@ async function bootstrapSettings(): Promise<void> {
   const chkEco = document.getElementById('chk-eco') as HTMLInputElement;
   const chkStartup = document.getElementById('chk-startup') as HTMLInputElement;
   const fpsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.fps-btn'));
+
+  // Build 5-Style Cat Home Cards with live Soft-Matte Vinyl thumbnails
+  const homeButtons = new Map<CatHomeStyle, HTMLButtonElement>();
+  for (const hMeta of CAT_HOME_LIST) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'home-card';
+    btn.dataset.homeStyle = hMeta.id;
+
+    const thumb = document.createElement('canvas');
+    thumb.className = 'home-thumb';
+    thumb.width = 144;
+    thumb.height = 120;
+    const tctx = thumb.getContext('2d');
+    if (tctx) {
+      tctx.scale(2, 2);
+      const scale = hMeta.id === 'condo' ? 0.44 : 0.62;
+      const cx = 36;
+      const cy = hMeta.id === 'condo' ? 55 : 49;
+      drawHomeBack(tctx, { style: hMeta.id, cx, cy, scale });
+      drawHomeFront(tctx, { style: hMeta.id, cx, cy, scale });
+    }
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'pet-name';
+    nameSpan.textContent = hMeta.nameTh;
+
+    btn.appendChild(thumb);
+    btn.appendChild(nameSpan);
+    btn.addEventListener('click', () => {
+      patch({ homeStyle: hMeta.id, showHome: true });
+    });
+
+    homeStyleGrid.appendChild(btn);
+    homeButtons.set(hMeta.id, btn);
+  }
 
   // Build Pet Cards with real Soft-Matte Vinyl thumbnails + real photo badges for My Cats
   const breedButtons = new Map<CatBreedId, HTMLButtonElement>();
@@ -220,6 +265,18 @@ async function bootstrapSettings(): Promise<void> {
     }
     customColorsBox.classList.toggle('hidden', state.breed !== 'custom');
 
+    for (const [hId, btn] of homeButtons.entries()) {
+      btn.classList.toggle('active', (state.homeStyle ?? 'condo') === hId);
+    }
+    chkShowHome.checked = state.showHome ?? true;
+
+    const activeHomeName = getHomeMeta(state.homeStyle ?? 'condo').nameTh;
+    btnParkHome.classList.toggle('resting', isParkedInHome);
+    btnParkHome.textContent = isParkedInHome ? '☀️ เรียกน้องออกมาเดิน' : `🏠 ส่งน้องไปนอนใน${activeHomeName}`;
+    lblHomeStatus.textContent = isParkedInHome
+      ? `น้องกำลังนอนพักใน${activeHomeName} (หยุดเดินตามเมาส์แล้ว)`
+      : `กำลังวิ่งตามเมาส์ — ลากน้องไปวางบน${activeHomeName}ได้เลย`;
+
     const b = getBreedById(state.breed);
     companionName.textContent = b ? `${b.nameTh} · ${b.name}` : 'ปรับสีเอง · Custom';
 
@@ -236,7 +293,11 @@ async function bootstrapSettings(): Promise<void> {
     btnToggleVisible.classList.toggle('on', state.visible);
     btnToggleVisible.setAttribute('aria-checked', String(state.visible));
     lblActiveTitle.textContent = state.visible ? 'เปิดใช้งานน้องแมว' : 'ซ่อนน้องแมวชั่วคราว';
-    lblActiveSub.textContent = state.visible ? 'กำลังวิ่งตามเมาส์บนหน้าจอ' : 'กดสวิตช์หรือ Ctrl+Shift+C เพื่อแสดง';
+    lblActiveSub.textContent = !state.visible
+      ? 'กดสวิตช์หรือ Ctrl+Shift+C เพื่อแสดง'
+      : isParkedInHome
+        ? `กำลังนอนพักใน${activeHomeName} (ไม่ตามเมาส์)`
+        : 'กำลังวิ่งตามเมาส์บนหน้าจอ';
 
     colorBody.value = state.customBody;
     colorAccent.value = state.customAccent;
@@ -277,6 +338,25 @@ async function bootstrapSettings(): Promise<void> {
   btnToggleVisible.addEventListener('click', () => patch({ visible: !state.visible }));
   btnQuit.addEventListener('click', () => api?.quitApp());
 
+  chkShowHome.addEventListener('change', () => patch({ showHome: chkShowHome.checked }));
+  btnParkHome.addEventListener('click', () => {
+    if (api?.toggleParkInHome) {
+      api.toggleParkInHome();
+    } else {
+      isParkedInHome = !isParkedInHome;
+      if (isParkedInHome) previewEngine.triggerSleepDemo();
+      else previewEngine.triggerMeowDemo();
+      syncUI();
+    }
+  });
+  btnResetHome.addEventListener('click', () => {
+    if (api?.resetHomePosition) {
+      api.resetHomePosition();
+    } else {
+      patch({ homeX: null, homeY: null, showHome: true });
+    }
+  });
+
   colorBody.addEventListener('input', () => patch({ customBody: colorBody.value, breed: 'custom' }));
   colorAccent.addEventListener('input', () => patch({ customAccent: colorAccent.value, breed: 'custom' }));
   colorEye.addEventListener('input', () => patch({ customEye: colorEye.value, breed: 'custom' }));
@@ -304,6 +384,11 @@ async function bootstrapSettings(): Promise<void> {
 
   api?.onSettingsChanged((next) => {
     state = next;
+    syncUI();
+  });
+
+  api?.onHomeStateChanged?.((inHome) => {
+    isParkedInHome = Boolean(inHome);
     syncUI();
   });
 

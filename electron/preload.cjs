@@ -30,5 +30,13 @@ contextBridge.exposeInMainWorld('catCursorAPI', {
     ipcRenderer.on('overlay:clear', handler);
     return () => ipcRenderer.removeListener('overlay:clear', handler);
   },
+  getHomeState: () => ipcRenderer.invoke('cat:get-home-state'),
+  toggleParkInHome: () => ipcRenderer.send('cat:toggle-park'),
+  resetHomePosition: () => ipcRenderer.send('cat:reset-home-pos'),
+  onHomeStateChanged: (cb) => {
+    const handler = (_event, inHome) => cb(inHome);
+    ipcRenderer.on('cat:home-state', handler);
+    return () => ipcRenderer.removeListener('cat:home-state', handler);
+  },
   quitApp: () => ipcRenderer.send('app:quit')
 });

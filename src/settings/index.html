@@ -114,6 +114,7 @@
       <aside class="settings-drawer">
         <div class="drawer-tabs" role="tablist">
           <button class="tab-pill active" data-tab="pets" type="button">สัตว์เลี้ยง</button>
+          <button class="tab-pill" data-tab="home" type="button">ที่นอน</button>
           <button class="tab-pill" data-tab="cursor" type="button">เคอร์เซอร์</button>
           <button class="tab-pill" data-tab="general" type="button">ทั่วไป</button>
         </div>
@@ -138,7 +139,31 @@
           </div>
         </div>
 
-        <!-- TAB 2: CURSOR & SIZE -->
+        <!-- TAB 2: CAT HOME (CONDO / CUSHION / BASKET / BOX / BED) -->
+        <div id="tab-home" class="tab-pane">
+          <div class="group-card">
+            <div class="row-between">
+              <div>
+                <strong class="row-title">แสดงที่นอนแมวบนหน้าจอ</strong>
+                <span class="row-sub">เปิดไว้ตั้งแต่เปิดเครื่อง · ลากป้าย ✥ เพื่อย้ายที่วางข้ามจอได้</span>
+              </div>
+              <input id="chk-show-home" class="accent-check" type="checkbox" checked />
+            </div>
+          </div>
+
+          <div class="breed-group-label">🛏️ เลือกแบบที่นอน (ลากน้องไปวางเพื่อพักผ่อน)</div>
+          <div id="home-style-grid" class="home-style-grid"></div>
+
+          <div class="group-card">
+            <div class="home-actions">
+              <button id="btn-park-home" class="home-action-primary" type="button">🏠 ส่งน้องไปนอนพัก</button>
+              <button id="btn-reset-home" class="home-action-secondary" type="button">↺ รีเซ็ตมุมขวาล่าง</button>
+            </div>
+            <span id="lbl-home-status" class="row-sub">กำลังวิ่งตามเมาส์ — อุ้มลากน้องไปวางบนที่นอนได้ทันที</span>
+          </div>
+        </div>
+
+        <!-- TAB 3: CURSOR & SIZE -->
         <div id="tab-cursor" class="tab-pane">
           <p class="pane-caption">แสดงตำแหน่งจุดที่คุณคลิกเมาส์จริง</p>
 

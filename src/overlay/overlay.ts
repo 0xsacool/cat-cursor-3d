@@ -21,6 +21,10 @@ declare global {
       onDemoAction: (cb: (action: DemoActionType) => void) => () => void;
       onOverlaySnapshot?: (cb: (payload: OverlaySnapshotPayload) => void) => () => void;
       onOverlayClear?: (cb: () => void) => () => void;
+      getHomeState?: () => Promise<boolean>;
+      toggleParkInHome?: () => void;
+      resetHomePosition?: () => void;
+      onHomeStateChanged?: (cb: (inHome: boolean) => void) => () => void;
       quitApp: () => void;
     };
   }

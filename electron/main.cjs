@@ -24,6 +24,10 @@ const DEFAULT_SETTINGS = {
   speed: 1.0,
   followDistance: 52,
   seamJump: true,
+  showHome: true,
+  homeStyle: 'condo',
+  homeX: null,
+  homeY: null,
   mode: 'follow',
   pointerStyle: 'dot',
   fpsLimit: 60,
@@ -34,6 +38,14 @@ const DEFAULT_SETTINGS = {
   visible: true,
   launchAtStartup: false
 };
+
+const HOME_MENU_STYLES = [
+  { id: 'condo', label: '🏢 คอนโด' },
+  { id: 'cushion', label: '🛋️ เบาะ' },
+  { id: 'basket', label: '🧺 ตะกร้า' },
+  { id: 'box', label: '📦 กล่องลัง' },
+  { id: 'bed', label: '🛏️ เตียงนอน' }
+];
 
 const BREED_MENU_ITEMS = [
   { id: 'mine-calico', label: '🏠 สามสีหน้าลาย (แมวของฉัน)' },
@@ -50,7 +62,7 @@ const BREED_MENU_ITEMS = [
   { id: 'sakura', label: 'แมวซากุระ (Sakura)' }
 ];
 
-// Map<displayId, { id, bounds, win, ready, wasActive }>
+// Map<displayId, { id, bounds, win, ready, wasActive, capturingMouse }>
 const overlayWindows = new Map();
 let settingsWin = null;
 let tray = null;
@@ -62,6 +74,7 @@ let lastTickMs = Date.now();
 let lastCursorX = -99999;
 let lastCursorY = -99999;
 let sleepThrottleCounter = 0;
+let lastInHomeState = false;
 const mouseHook = new WindowsMouseHook();
 
 // Enforce single instance on Windows
@@ -109,6 +122,10 @@ function broadcastSettings() {
     if (settings.visible) {
       if (entry.ready && !win.isVisible()) win.showInactive();
     } else {
+      if (entry.capturingMouse) {
+        entry.capturingMouse = false;
+        win.setIgnoreMouseEvents(true);
+      }
       if (win.isVisible()) win.hide();
     }
   }
@@ -134,7 +151,8 @@ function createOverlayWindowForDisplay(display) {
     bounds,
     win: null,
     ready: false,
-    wasActive: false
+    wasActive: false,
+    capturingMouse: false
   };
 
   const win = new BrowserWindow({
@@ -258,6 +276,17 @@ function openSettingsWindow() {
   });
 }
 
+function notifyHomeState(inHome) {
+  const next = Boolean(inHome);
+  if (next !== lastInHomeState) {
+    lastInHomeState = next;
+    rebuildTrayMenu();
+  }
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.webContents.send('cat:home-state', next);
+  }
+}
+
 function rebuildTrayMenu() {
   if (!tray) return;
 
@@ -272,12 +301,63 @@ function rebuildTrayMenu() {
     }
   }));
 
+  const homeStyleSubmenu = [
+    {
+      label: settings.showHome ? '👁️ ซ่อนที่นอนบนหน้าจอ' : '🛏️ แสดงที่นอนบนหน้าจอ',
+      click: () => {
+        settings.showHome = !settings.showHome;
+        saveSettings();
+        broadcastSettings();
+      }
+    },
+    { type: 'separator' },
+    ...HOME_MENU_STYLES.map((st) => ({
+      label: st.label,
+      type: 'radio',
+      checked: settings.homeStyle === st.id,
+      click: () => {
+        settings.homeStyle = st.id;
+        settings.showHome = true;
+        saveSettings();
+        broadcastSettings();
+      }
+    })),
+    { type: 'separator' },
+    {
+      label: '↺ ย้ายที่นอนกลับมุมขวาล่าง',
+      click: () => {
+        settings.homeX = null;
+        settings.homeY = null;
+        saveSettings();
+        broadcastSettings();
+      }
+    }
+  ];
+
   const menu = Menu.buildFromTemplate([
     { label: 'Cat Cursor 3D', enabled: false },
     { type: 'separator' },
     {
       label: '⚙️ เปิดหน้าตั้งค่า / ปรับแต่งน้องแมว',
       click: () => openSettingsWindow()
+    },
+    {
+      label: lastInHomeState ? '☀️ เรียกน้องแมวออกจากที่นอน' : '🏠 ส่งน้องแมวไปนอนพัก',
+      click: () => {
+        if (catSim) {
+          const inHome = catSim.toggleParkInHome();
+          if (catSim.settings.showHome !== settings.showHome) {
+            settings.showHome = catSim.settings.showHome;
+            saveSettings();
+            broadcastSettings();
+          }
+          notifyHomeState(inHome);
+        }
+      }
+    },
+    {
+      label: '🛏️ ที่นอนแมว (5 แบบ)',
+      submenu: homeStyleSubmenu
     },
     {
       label: '🐱 เปลี่ยนสายพันธุ์ด่วน',
@@ -353,9 +433,19 @@ function startCursorTracking() {
     }
 
     const snap = catSim.step(dt);
+    if (Boolean(snap.inHome) !== lastInHomeState) {
+      notifyHomeState(snap.inHome);
+    }
 
-    // Eco sleep throttling (~20Hz) when deeply asleep and no transient fx/sound fired
-    const sleepingDeep = settings.ecoSleep && snap.animState === 'sleep' && snap.sleepBlend > 0.95;
+    // Eco sleep throttling (~20Hz) only when completely idle (not hovering, dragging, or bouncing)
+    const sleepingDeep =
+      settings.ecoSleep &&
+      snap.animState === 'sleep' &&
+      snap.sleepBlend > 0.95 &&
+      !snap.interactiveHit &&
+      !snap.dragMode &&
+      !(snap.homeBounce > 0) &&
+      Math.abs(snap.toyAngle || 0) < 0.02;
     if (sleepingDeep && !snap.soundEvent && !snap.fxEvents) {
       sleepThrottleCounter = (sleepThrottleCounter + 1) % 3;
       if (sleepThrottleCounter !== 0) return;
@@ -370,11 +460,30 @@ function startCursorTracking() {
       const { id, bounds, win, ready } = entry;
       if (!ready || !win || win.isDestroyed()) continue;
 
+      // Capture pointer clicks ONLY on the tiny area over Cat / Cat Home so background apps stay click-through
+      const ptInThisDisplay =
+        pt.x >= bounds.x &&
+        pt.x < bounds.x + bounds.width &&
+        pt.y >= bounds.y &&
+        pt.y < bounds.y + bounds.height;
+      const wantCapture = Boolean(settings.visible && snap.interactiveHit && ptInThisDisplay);
+      if (wantCapture !== entry.capturingMouse) {
+        entry.capturingMouse = wantCapture;
+        win.setIgnoreMouseEvents(!wantCapture);
+      }
+
       const catVisibleHere =
         snap.catX >= bounds.x - margin &&
         snap.catX <= bounds.x + bounds.width + margin &&
         snap.catY >= bounds.y - margin &&
         snap.catY <= bounds.y + bounds.height + margin;
+
+      const homeVisibleHere =
+        Boolean(snap.showHome) &&
+        snap.homeX >= bounds.x - margin &&
+        snap.homeX <= bounds.x + bounds.width + margin &&
+        snap.homeY >= bounds.y - margin &&
+        snap.homeY <= bounds.y + bounds.height + margin;
 
       const ptrVisibleHere =
         settings.mode === 'follow' &&
@@ -384,7 +493,7 @@ function startCursorTracking() {
         snap.pointerY >= bounds.y - 24 &&
         snap.pointerY <= bounds.y + bounds.height + 24;
 
-      if (catVisibleHere || ptrVisibleHere || id === soundHostId) {
+      if (catVisibleHere || homeVisibleHere || ptrVisibleHere || id === soundHostId) {
         const localFx = snap.fxEvents
           ? snap.fxEvents.map((fx) => ({
               kind: fx.kind,
@@ -399,14 +508,16 @@ function startCursorTracking() {
             ...snap,
             catX: snap.catX - bounds.x,
             catY: snap.catY - bounds.y,
+            homeX: snap.homeX - bounds.x,
+            homeY: snap.homeY - bounds.y,
             pointerX: snap.pointerX - bounds.x,
             pointerY: snap.pointerY - bounds.y,
             fxEvents: localFx
           },
           playAudio: id === soundHostId,
-          renderVisual: catVisibleHere || ptrVisibleHere
+          renderVisual: catVisibleHere || homeVisibleHere || ptrVisibleHere
         });
-        entry.wasActive = catVisibleHere || ptrVisibleHere;
+        entry.wasActive = catVisibleHere || homeVisibleHere || ptrVisibleHere;
       } else if (entry.wasActive) {
         win.webContents.send('overlay:clear');
         entry.wasActive = false;
@@ -418,11 +529,28 @@ function startCursorTracking() {
   mouseHook.on('event', (ev) => {
     if (!catSim || !settings.visible) return;
     if (ev.type === 'down') {
+      const pt = screen.getCursorScreenPoint();
+      lastCursorX = pt.x;
+      lastCursorY = pt.y;
+      catSim.onPointerMove(pt.x, pt.y);
       catSim.onMouseDown(0);
     } else if (ev.type === 'rdown') {
       catSim.onMouseDown(2);
     } else if (ev.type === 'up') {
-      catSim.onMouseUp();
+      const pt = screen.getCursorScreenPoint();
+      lastCursorX = pt.x;
+      lastCursorY = pt.y;
+      catSim.onPointerMove(pt.x, pt.y);
+      const res = catSim.onMouseUp();
+      if (res && res.homeMoved) {
+        settings.homeX = res.homeMoved.x;
+        settings.homeY = res.homeMoved.y;
+        saveSettings();
+        broadcastSettings();
+      }
+      if (res && res.homeStateChanged) {
+        notifyHomeState(catSim.inHome);
+      }
     } else if (ev.type === 'wheel') {
       catSim.onWheel(ev.delta ?? 120);
     }
@@ -447,13 +575,36 @@ function registerIpc() {
     }
 
     broadcastSettings();
+    if (catSim) notifyHomeState(catSim.inHome);
     return settings;
+  });
+
+  ipcMain.handle('cat:get-home-state', () => Boolean(catSim && catSim.inHome));
+
+  ipcMain.on('cat:toggle-park', () => {
+    if (!catSim) return;
+    const inHome = catSim.toggleParkInHome();
+    if (catSim.settings.showHome && !settings.showHome) {
+      settings.showHome = true;
+      saveSettings();
+      broadcastSettings();
+    }
+    notifyHomeState(inHome);
+  });
+
+  ipcMain.on('cat:reset-home-pos', () => {
+    settings.homeX = null;
+    settings.homeY = null;
+    settings.showHome = true;
+    saveSettings();
+    broadcastSettings();
   });
 
   ipcMain.on('window:open-settings', () => openSettingsWindow());
   ipcMain.on('cat:demo-action', (_event, action) => {
     if (catSim) {
       catSim.triggerDemo(action);
+      notifyHomeState(catSim.inHome);
     }
   });
   ipcMain.on('app:quit', () => {

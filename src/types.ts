@@ -16,6 +16,7 @@ export type CatBreedId =
 export type CursorMode = 'follow' | 'cursor';
 export type PointerStyle = 'none' | 'dot' | 'paw';
 export type FpsLimit = 60 | 30 | 20;
+export type CatHomeStyle = 'condo' | 'cushion' | 'basket' | 'box' | 'bed';
 
 export type CatAnimState =
   | 'idle'
@@ -23,6 +24,7 @@ export type CatAnimState =
   | 'run'
   | 'skid'
   | 'jump'
+  | 'held'
   | 'click'
   | 'pounce'
   | 'drag'
@@ -68,6 +70,10 @@ export interface CatSettings {
   speed: number;         // 0.5 to 2.0 (1.0 default)
   followDistance: number;// 36 to 300 px
   seamJump: boolean;     // Jump across monitor borders in follow mode
+  showHome: boolean;     // Show desktop cat condo/bed from startup
+  homeStyle: CatHomeStyle;
+  homeX: number | null;  // Saved virtual desktop anchor X (null = primary bottom-right)
+  homeY: number | null;  // Saved virtual desktop anchor Y (null = primary bottom-right)
   mode: CursorMode;
   pointerStyle: PointerStyle;
   fpsLimit: FpsLimit;
@@ -89,6 +95,10 @@ export const DEFAULT_SETTINGS: CatSettings = {
   speed: 1.0,
   followDistance: 52,
   seamJump: true,
+  showHome: true,
+  homeStyle: 'condo',
+  homeX: null,
+  homeY: null,
   mode: 'follow',
   pointerStyle: 'dot',
   fpsLimit: 60,
@@ -130,6 +140,22 @@ export interface CatOverlaySnapshot {
   jumpProgress?: number;
   jumpArcHeight?: number;
   landSquashTimer?: number;
+  inHome?: boolean;
+  showHome?: boolean;
+  homeStyle?: CatHomeStyle;
+  homeX?: number;
+  homeY?: number;
+  dragMode?: 'cat' | 'home' | null;
+  dragMoved?: boolean;
+  dragTilt?: number;
+  dropReady?: boolean;
+  hoverCat?: boolean;
+  hoverHome?: boolean;
+  hoverMoveHandle?: boolean;
+  hoverKind?: 'none' | 'grab' | 'move' | 'grabbing';
+  homeBounce?: number;
+  toyAngle?: number;
+  landBounce?: number;
   scrollAngle: number;
   dizzyTimer: number;
   meowBubbleTimer: number;

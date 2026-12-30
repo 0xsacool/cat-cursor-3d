@@ -1,5 +1,6 @@
 import {
   CatAnimState,
+  CatHomeStyle,
   CatOverlaySnapshot,
   CatSettings,
   DEFAULT_SETTINGS
@@ -15,6 +16,7 @@ import {
   WALK_ATLAS_URLS,
   WALK_FRAME_COUNT
 } from './spriteAtlases';
+import { DESKTOP_HOME_SCALE, drawHomeBack, drawHomeFront, getHomeMeta } from './homeRenderer';
 import { CatSoundEngine } from './sound';
 
 interface Particle {
@@ -107,6 +109,23 @@ export class CatStickerEngine {
   private extRenderVisual = true;
   private extPurrActive = false;
 
+  // Cat Home (Condo/Bed/Box/Basket/Cushion) & drag state
+  private inHome = false;
+  private showHome = false;
+  private homeStyle: CatHomeStyle = 'condo';
+  private homeX = 0;
+  private homeY = 0;
+  private dragMode: 'cat' | 'home' | null = null;
+  private dragMoved = false;
+  private dragTilt = 0;
+  private dropReady = false;
+  private hoverCat = false;
+  private hoverHome = false;
+  private hoverMoveHandle = false;
+  private homeBounce = 0;
+  private toyAngle = 0;
+  private landBounce = 0;
+
   constructor(options: CatStickerOptions) {
     this.canvas = options.canvas;
     this.ctx = this.canvas.getContext('2d')!;
@@ -171,6 +190,7 @@ export class CatStickerEngine {
   public clearExternalFrame(): void {
     this.extRenderVisual = false;
     this.extPurrActive = false;
+    this.canvas.style.cursor = 'default';
   }
 
   public applyExternalSnapshot(payload: {
@@ -197,10 +217,30 @@ export class CatStickerEngine {
     this.jumpProgress = s.jumpProgress ?? 0;
     this.jumpArcHeight = s.jumpArcHeight ?? 52;
     this.landSquashTimer = s.landSquashTimer ?? 0;
+    this.inHome = Boolean(s.inHome);
+    this.showHome = Boolean(s.showHome);
+    this.homeStyle = s.homeStyle ?? this.settings.homeStyle ?? 'condo';
+    this.homeX = s.homeX ?? this.homeX;
+    this.homeY = s.homeY ?? this.homeY;
+    this.dragMode = s.dragMode ?? null;
+    this.dragMoved = Boolean(s.dragMoved);
+    this.dragTilt = s.dragTilt ?? 0;
+    this.dropReady = Boolean(s.dropReady);
+    this.hoverCat = Boolean(s.hoverCat);
+    this.hoverHome = Boolean(s.hoverHome);
+    this.hoverMoveHandle = Boolean(s.hoverMoveHandle);
+    this.homeBounce = s.homeBounce ?? 0;
+    this.toyAngle = s.toyAngle ?? 0;
+    this.landBounce = s.landBounce ?? 0;
     this.scrollAngle = s.scrollAngle;
     this.dizzyTimer = s.dizzyTimer;
     this.meowBubbleTimer = s.meowBubbleTimer;
     this.sleepBlend = s.sleepBlend;
+
+    if (s.hoverKind === 'grab') this.canvas.style.cursor = 'grab';
+    else if (s.hoverKind === 'move') this.canvas.style.cursor = 'move';
+    else if (s.hoverKind === 'grabbing') this.canvas.style.cursor = 'grabbing';
+    else this.canvas.style.cursor = 'default';
 
     if (payload.playAudio && s.soundEvent) {
       if (s.soundEvent === 'boop') this.sound.playBoop();
@@ -700,6 +740,7 @@ export class CatStickerEngine {
         return AtlasPose.Sleep;
       case 'click':
       case 'jump':
+      case 'held':
         return AtlasPose.Click;
       case 'walk':
       case 'run':
@@ -733,6 +774,32 @@ export class CatStickerEngine {
       this.updateAndDrawParticles(ctx, dt, fxScale);
       ctx.restore();
       return;
+    }
+
+    const drawDesktopHome = this.showHome && !this.previewMode;
+    const homeState = drawDesktopHome
+      ? {
+          style: this.homeStyle,
+          cx: this.homeX,
+          cy: this.homeY,
+          scale: DESKTOP_HOME_SCALE,
+          bounce: this.homeBounce,
+          toyAngle: this.toyAngle,
+          showDropTarget: this.dragMode === 'cat' && this.dragMoved,
+          dropReady: this.dropReady,
+          hoverAny: this.hoverHome || this.hoverCat || this.hoverMoveHandle,
+          hoverMoveHandle: this.hoverMoveHandle,
+          draggingHome: this.dragMode === 'home',
+          inHome: this.inHome,
+          viewportW: this.width
+        }
+      : null;
+
+    if (homeState) {
+      drawHomeBack(ctx, homeState);
+      if (!this.inHome) {
+        drawHomeFront(ctx, homeState);
+      }
     }
 
     // 1. Draw pointer indicator (dot or paw print)
@@ -783,7 +850,20 @@ export class CatStickerEngine {
       let scaleY = 1;
       let flipX = 1;
 
-      if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
+      if (this.inHome && drawDesktopHome) {
+        const br = Math.sin(this.elapsed * 1.9) * 0.024;
+        const bSq = this.homeBounce > 0 ? Math.sin(this.homeBounce * Math.PI) * 0.12 : 0;
+        scaleX = 1 + br + bSq;
+        scaleY = 1 - br * 0.8 - bSq * 0.9;
+        hopY = -bSq * 22 * DESKTOP_HOME_SCALE;
+        flipX = 1;
+      } else if (this.animState === 'held') {
+        scaleX = 0.93;
+        scaleY = 1.09;
+        rot = this.dragTilt + Math.sin(this.elapsed * 9) * 0.035;
+        hopY = -12 * fxScale;
+        flipX = this.facing === 1 ? -1 : 1;
+      } else if (this.animState === 'walk' || this.animState === 'run' || this.animState === 'drag') {
         const phase = (this.walkCycle / WALK_FRAME_COUNT) * Math.PI * 2;
         const passingPeak = this.animState === 'run' ? Math.abs(Math.sin(phase)) : 0;
         hopY = -passingPeak * 1.4 * fxScale;
@@ -845,19 +925,30 @@ export class CatStickerEngine {
         }
       }
 
-      if (this.animState !== 'jump' && this.landSquashTimer > 0) {
-        const u = Math.min(1, this.landSquashTimer / 0.14);
-        const sq = Math.sin(u * Math.PI);
-        scaleX *= 1 + 0.07 * sq;
-        scaleY *= 1 - 0.07 * sq;
+      if (!this.inHome && this.animState !== 'jump' && this.animState !== 'held') {
+        if (this.landSquashTimer > 0) {
+          const u = Math.min(1, this.landSquashTimer / 0.14);
+          const sq = Math.sin(u * Math.PI);
+          scaleX *= 1 + 0.07 * sq;
+          scaleY *= 1 - 0.07 * sq;
+        }
+        if (this.landBounce > 0) {
+          const sq = Math.sin(this.landBounce * Math.PI);
+          scaleX *= 1 + 0.12 * sq;
+          scaleY *= 1 - 0.12 * sq;
+        }
       }
 
-      // Soft ground contact shadow (skip duplicate dark shadow on preview golden rug)
-      if (!this.previewMode) {
+      // Soft ground contact shadow (skip duplicate shadow on golden rug or inside home cushion)
+      if (!this.previewMode && !(this.inHome && drawDesktopHome)) {
         ctx.save();
         const shY = this.catY + drawSize * 0.42;
-        const shScale = Math.max(0.42, 1 + hopY / (72 * fxScale));
-        const shAlpha = Math.max(0.11, 0.26 + hopY / (190 * fxScale));
+        const shScale = this.animState === 'held'
+          ? 0.62
+          : Math.max(0.42, 1 + hopY / (72 * fxScale));
+        const shAlpha = this.animState === 'held'
+          ? 0.14
+          : Math.max(0.11, 0.26 + hopY / (190 * fxScale));
         const grad = ctx.createRadialGradient(this.catX, shY, 2, this.catX, shY, drawSize * 0.34 * shScale);
         grad.addColorStop(0, `rgba(15, 18, 28, ${shAlpha.toFixed(3)})`);
         grad.addColorStop(1, 'rgba(15, 18, 28, 0)');
@@ -868,11 +959,41 @@ export class CatStickerEngine {
         ctx.restore();
       }
 
+      // Hover highlight ring when free cat can be grabbed
+      if (this.hoverCat && !this.dragMode && !this.inHome && !this.previewMode) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(this.catX, this.catY - 6 * fxScale, 38 * fxScale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
       // Draw crisp HD Soft-Matte Vinyl sprite
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      if (this.animState === 'scroll') {
+      if (this.inHome && drawDesktopHome) {
+        const homeMeta = getHomeMeta(this.homeStyle);
+        const catInSize = homeMeta.drawSize * DESKTOP_HOME_SCALE;
+        const bedFloorY = this.catY + hopY + 9 * DESKTOP_HOME_SCALE;
+        ctx.translate(this.catX, bedFloorY);
+        ctx.scale(flipX * scaleX, scaleY);
+        ctx.drawImage(
+          drawSource,
+          sx,
+          sy,
+          ATLAS_CELL_SIZE,
+          ATLAS_CELL_SIZE,
+          -catInSize / 2,
+          -catInSize * 0.92,
+          catInSize,
+          catInSize
+        );
+      } else if (this.animState === 'scroll') {
         // Rotate scroll ball around its visual center
         ctx.translate(this.catX, this.catY + drawSize * 0.06);
         ctx.rotate(rot);
@@ -897,6 +1018,11 @@ export class CatStickerEngine {
         );
       }
       ctx.restore();
+
+      // Front rim / blanket / cardboard panel overlaps sleeping cat inside home!
+      if (homeState && this.inHome) {
+        drawHomeFront(ctx, homeState);
+      }
 
       // 4-point golden dizzy stars (matching Soft-Matte Vinyl mockup!)
       if (this.animState === 'dizzy') {
