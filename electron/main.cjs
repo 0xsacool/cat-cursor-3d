@@ -156,14 +156,19 @@ function createOverlayWindowForDisplay(display) {
   };
 
   const win = new BrowserWindow({
+    title: '',
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
+    type: 'toolbar',
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
+    thickFrame: false,
+    roundedCorners: false,
     hasShadow: false,
+    autoHideMenuBar: true,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -183,6 +188,8 @@ function createOverlayWindowForDisplay(display) {
 
   entry.win = win;
 
+  win.setMenu(null);
+  win.setMenuBarVisibility(false);
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setIgnoreMouseEvents(true);
